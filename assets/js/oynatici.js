@@ -1,4 +1,5 @@
-// Video oynatıcı: hls.js (şifreli HLS) + Plyr (arayüz), altyazılar, kalite menüsü, kaldığın yer
+// Video oynatıcı: hls.js (şifreli HLS) + Plyr (arayüz), altyazılar, kalite menüsü,
+// kaldığın yer, sonraki bölüm geri sayımı ve mobil çift dokunma (±10 sn)
 /* global Hls, Plyr */
 import { LANG_LABELS, PLYR_IKONLAR } from "./ayarlar.js";
 import { durum } from "./durum.js";
@@ -17,6 +18,9 @@ const PLYR_TR = {
   all: "Tümü", reset: "Sıfırla", disabled: "Kapalı", enabled: "Açık", pip: "Resim içinde resim",
   qualityLabel: { 0: "Otomatik" }
 };
+
+let countdownTimer = null;
+let touchCleanup = null;
 
 /* ---------- kalite (480p kopyalar) ---------- */
 
@@ -40,7 +44,15 @@ function masterPlaylist(levels) {
 
 /* ---------- yardımcılar ---------- */
 
+export function cancelCountdown() {
+  if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+  const el = $("playerBox")?.querySelector(".next-overlay");
+  if (el) el.remove();
+}
+
 export function teardown() {
+  cancelCountdown();
+  if (touchCleanup) { touchCleanup(); touchCleanup = null; }
   if (durum.hls) { durum.hls.destroy(); durum.hls = null; }
   if (durum.player) { try { durum.player.destroy(); } catch {} durum.player = null; }
   $("playerBox").innerHTML = "";
@@ -53,6 +65,92 @@ function showMsg(text) {
   m.className = "player-msg";
   m.textContent = text;
   $("playerBox").appendChild(m);
+}
+
+// Sonraki bölüm geri sayım kartı (5 saniye)
+function startCountdown(anime, nextIdx) {
+  cancelCountdown();
+  const nextEp = anime.episodes[nextIdx];
+  if (!nextEp) return;
+  let left = 5;
+  const box = $("playerBox");
+  const overlay = document.createElement("div");
+  overlay.className = "next-overlay";
+  overlay.innerHTML = `
+    <div class="next-card" role="dialog" aria-live="polite">
+      <div class="next-label">Sonraki bölüm <strong id="nextSec">${left}</strong> sn içinde başlıyor</div>
+      <div class="next-title">${esc(nextEp.title)}</div>
+      <div class="next-prog"><i id="nextBar"></i></div>
+      <div class="next-actions">
+        <button id="nextCancel" class="btn" type="button">İptal</button>
+        <button id="nextGo" class="btn btn-accent" type="button">Şimdi Geç →</button>
+      </div>
+    </div>`;
+  box.appendChild(overlay);
+  const bar = overlay.querySelector("#nextBar");
+  void bar.offsetWidth;
+  requestAnimationFrame(() => { bar.style.width = "100%"; });
+  overlay.querySelector("#nextCancel").onclick = cancelCountdown;
+  overlay.querySelector("#nextGo").onclick = () => { cancelCountdown(); go(anime, nextIdx); };
+  countdownTimer = setInterval(() => {
+    left--;
+    const secEl = overlay.querySelector("#nextSec");
+    if (secEl) secEl.textContent = String(Math.max(0, left));
+    if (left <= 0) {
+      cancelCountdown();
+      go(anime, nextIdx);
+    }
+  }, 1000);
+}
+
+// Mobil çift dokunma: sol taraf -10 sn, sağ taraf +10 sn (ardışık dokunmalarda birikir)
+function setupDoubleTap(box, player) {
+  if (touchCleanup) { touchCleanup(); touchCleanup = null; }
+  let lastTapAt = 0, lastSide = "", accum = 0, toastTimer = null;
+
+  function showToast(side, secs) {
+    let el = box.querySelector(`.seek-toast.${side}`);
+    if (!el) {
+      el = document.createElement("div");
+      el.className = `seek-toast ${side}`;
+      box.appendChild(el);
+    }
+    el.textContent = side === "left" ? `« ${secs} sn` : `${secs} sn »`;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      el.classList.remove("show");
+      accum = 0;
+    }, 650);
+  }
+
+  const onTouchEnd = e => {
+    if (!e.changedTouches || e.changedTouches.length !== 1) return;
+    if (e.target.closest(".plyr__controls, .next-overlay, button, a, input")) return;
+    const rect = box.getBoundingClientRect();
+    const x = e.changedTouches[0].clientX - rect.left;
+    const ratio = x / rect.width;
+    const side = ratio < 0.4 ? "left" : ratio > 0.6 ? "right" : "";
+    if (!side) return;
+    const now = Date.now();
+    if (now - lastTapAt < 320 && lastSide === side) {
+      e.preventDefault();
+      accum += 10;
+      if (side === "left") player.rewind(10);
+      else player.forward(10);
+      showToast(side, accum);
+      lastTapAt = now;
+    } else {
+      lastTapAt = now;
+      lastSide = side;
+      accum = 0;
+    }
+  };
+  box.addEventListener("touchend", onTouchEnd, { passive: false });
+  touchCleanup = () => {
+    clearTimeout(toastTimer);
+    box.removeEventListener("touchend", onTouchEnd);
+  };
 }
 
 // raw.githubusercontent.com VTT'yi "text/plain + nosniff" ile sunar; bazı tarayıcılar
@@ -69,7 +167,7 @@ async function subtitleUrl(src) {
 
 /* ---------- bölümü yükle ---------- */
 
-export async function loadVideo(anime, ep) {
+export async function loadVideo(anime, ep, startTime = 0, onWatchedChange = null) {
   teardown();
   const token = {};
   loadVideo.token = token;
@@ -146,21 +244,34 @@ export async function loadVideo(anime, ep) {
     i18n: PLYR_TR
   });
 
+  setupDoubleTap(box, player);
+
   // Plyr kalite menüsünde kayıtlı seçimi işaretle (kendisi yapmıyor)
   if (qOptions.length && durum.hls) player.once("ready", () => { player.quality = qPref; });
 
-  // Kaldığın yerden devam
+  // Saniyeli link (?t=...) veya kaldığın yerden devam
   const saved = getProg(anime, ep);
   player.once("loadedmetadata", () => {
-    if (saved && saved.t > 10 && pct(saved) < 95) player.currentTime = saved.t;
+    if (startTime > 0 && (!player.duration || startTime < player.duration - 2)) {
+      player.currentTime = startTime;
+    } else if (saved && saved.t > 10 && pct(saved) < 95) {
+      player.currentTime = saved.t;
+    }
   });
   let lastSave = 0;
+  let notifiedDone = pct(saved) >= 90;
   player.on("timeupdate", () => {
     const t = player.currentTime, d = player.duration;
     if (!d || Math.abs(t - lastSave) < 5) return;
     lastSave = t;
     store.set(progKey(anime, ep), { t, d, at: Date.now() });
+    if (!notifiedDone && t / d >= 0.9) {
+      notifiedDone = true;
+      onWatchedChange && onWatchedChange();
+    }
   });
+  player.on("play", cancelCountdown);
+  player.on("seeking", cancelCountdown);
 
   // Aynı anda yalnızca seçili altyazı açık olsun. Telefonların yerel tam ekranında
   // (iOS) tarayıcı altyazıyı kendisi çizer; orada "showing", Plyr'da "hidden" gerekir.
@@ -181,11 +292,14 @@ export async function loadVideo(anime, ep) {
   player.on("captionsdisabled", () => store.set("subLang", "off"));
   player.on("captionsenabled", () => { if (store.get("subLang", "tr") === "off") store.set("subLang", player.language || "tr"); });
 
-  // Bitince: izlendi say, istenirse sonraki bölüme geç
+  // Bitince: izlendi say, otomatik sonraki açıksa 5 sn geri sayım göster
   player.on("ended", () => {
-    const d = player.duration;
+    const d = player.duration || 1;
     store.set(progKey(anime, ep), { t: d, d, at: Date.now() });
+    onWatchedChange && onWatchedChange();
     const c = durum.current;
-    if ($("autoNext").checked && c && c.index < anime.episodes.length - 1) go(anime, c.index + 1);
+    if ($("autoNext").checked && c && c.index < anime.episodes.length - 1) {
+      startCountdown(anime, c.index + 1);
+    }
   });
 }

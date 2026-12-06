@@ -53,7 +53,7 @@ Sitenin geri kalanı yalnızca bu iç biçimi bilir.
 | Dosya | Görev |
 |---|---|
 | `index.html` | Sayfa iskeleti, meta/OG/simge/manifest bağlantıları, `SECRET_KEY`, hls.js 1.5.17 + Plyr 3.7.8 (jsDelivr, klasik script), `assets/js/uygulama.js` (module) |
-| `assets/js/*.js` | ES modülleri, döngüsel import yok. `durum.js` paylaşılan durum (`window.mesAnime`), `uygulama.js` giriş + `route()`, `veri.js`, `anasayfa.js`, `izleme.js`, `oynatici.js` (hls/Plyr/kalite), `indirme.js` (mux.js 7.0.3 gerekince), `sifre.js`, `kayit.js`, `gezinme.js`, `yardimci.js`, `ayarlar.js`. Hash tabanlı yönlendirme |
+| `assets/js/*.js` | ES modülleri, döngüsel import yok. `durum.js` paylaşılan durum (`window.mesAnime`), `uygulama.js` giriş + `route()` (`?t=` saniyeli link destekli), `veri.js`, `anasayfa.js` (filtre çipleri, favoriler, devam etten kaldırma), `izleme.js` (bölüm arama/ızgara, izlendi, paylaş, bilgi kartı), `oynatici.js` (hls/Plyr/kalite, 5 sn geri sayım, mobil çift dokunma), `indirme.js` (mux.js 7.0.3 gerekince), `yorum.js` (Giscus), `aktarim.js` (dışa/içe aktar), `sifre.js`, `kayit.js`, `gezinme.js`, `yardimci.js`, `ayarlar.js`. Hash tabanlı yönlendirme |
 | `assets/css/*.css` | `temel.css` (renk değişkenleri `:root`), `anasayfa.css`, `izleme.css` |
 | `assets/icons/` | `icon.svg`/`maskable.svg` kaynak; PNG/ICO/`og.jpg` bunlardan Playwright ile üretildi |
 | `manifest.webmanifest`, `404.html` | Uygulama olarak yükleme; 404 (yol `/mes-anime/` sabit, `/izle/...`'yi `#/izle/...`'ye yönlendirir) |

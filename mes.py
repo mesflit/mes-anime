@@ -91,20 +91,25 @@ def k_yeni(a):
     ad = a.ad or a.depo
     kategori = a.kategori
     kapak = a.kapak
-    if not kapak or not kategori:
-        bulunan = katalog.anime_bilgisi_bul(ad)
-        if not kapak and bulunan.get("kapak"):
-            kapak = bulunan["kapak"]
-            print(f"🖼️  Kapak otomatik bulundu (AniList)")
-        if not kategori and bulunan.get("kategori"):
-            kategori = bulunan["kategori"]
-            print(f"🏷️  Kategori otomatik seçildi: {kategori}")
+    bulunan = katalog.anime_bilgisi_bul(ad)
+    if not kapak and bulunan.get("kapak"):
+        kapak = bulunan["kapak"]
+        print("🖼️  Kapak otomatik bulundu (AniList)")
+    if not kategori and bulunan.get("kategori"):
+        kategori = bulunan["kategori"]
+        print(f"🏷️  Kategori otomatik seçildi: {kategori}")
+    ek_bilgi = {
+        "genres": bulunan.get("turler"),
+        "year": bulunan.get("yil"),
+        "score": bulunan.get("puan"),
+        "description": bulunan.get("ozet"),
+    }
 
     depo.olustur(a.depo)
     yol = depo.hazirla(a.depo)
     if not a.resize_yok:
         depo.resize_kur(yol)
-    katalog.guncelle(yol, ad, kategori or "Anime", kapak)
+    katalog.guncelle(yol, ad, kategori or "Anime", kapak, ek=ek_bilgi)
     if a.gonder:
         depo.gonder(yol, f"feat: {ad} eklendi")
 

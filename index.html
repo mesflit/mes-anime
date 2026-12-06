@@ -46,6 +46,7 @@
   <header>
     <a class="logo" href="#/" aria-label="mes-anime ana sayfa"><img src="assets/icons/icon.svg" alt="" width="28" height="28" /><strong>mes<span>-anime</span></strong></a>
     <input id="search" class="search" type="search" placeholder="Anime ara..." autocomplete="off" aria-label="Anime ara" />
+    <button id="syncBtn" class="btn btn-sm" type="button" title="İzleme geçmişini dışa/içe aktar">⇅ Yedek</button>
   </header>
 
   <main id="main">
@@ -57,7 +58,10 @@
         <div id="continueGrid" class="grid"></div>
       </div>
       <div class="row">
-        <h2 class="section">Tüm Animeler</h2>
+        <div class="section-head">
+          <h2 class="section">Tüm Animeler</h2>
+          <div id="filterChips" class="chips" role="group" aria-label="Kategori filtresi"></div>
+        </div>
         <div id="animeGrid" class="grid"></div>
         <div id="emptyState" class="empty" role="status" aria-live="polite"><div class="spinner" aria-hidden="true"></div>Animeler yükleniyor...</div>
       </div>
@@ -75,20 +79,60 @@
             </div>
             <div class="btns">
               <label class="toggle"><input type="checkbox" id="autoNext" /> Otomatik sonraki</label>
+              <button id="favBtn" class="btn" type="button" title="Favorilere ekle/çıkar">☆ Favori</button>
+              <button id="watchedBtn" class="btn" type="button" title="İzlendi olarak işaretle">✓ İzlendi</button>
+              <button id="shareBtn" class="btn" type="button" title="Kaldığın saniyeyle linki kopyala">🔗 Paylaş</button>
               <div id="dlBar" class="dl"></div>
-              <button id="prevBtn" class="btn">← Önceki</button>
-              <button id="nextBtn" class="btn btn-accent">Sonraki →</button>
+              <button id="prevBtn" class="btn" type="button">← Önceki</button>
+              <button id="nextBtn" class="btn btn-accent" type="button">Sonraki →</button>
             </div>
           </div>
+
+          <section id="animeInfo" class="anime-info hidden" aria-label="Anime bilgisi"></section>
+
+          <section id="commentsSection" class="comments-box" aria-label="Bölüm yorumları">
+            <div class="comments-head">
+              <h2>Bölüm Yorumları</h2>
+              <span class="sub">GitHub hesabıyla yorum yap</span>
+            </div>
+            <div id="commentsMount"></div>
+          </section>
         </div>
         <aside class="ep-panel" aria-label="Bölümler">
-          <h2>Bölümler</h2>
+          <div class="ep-head">
+            <h2>Bölümler</h2>
+            <div class="view-switch" role="group" aria-label="Görünüm">
+              <button id="epViewList" class="icon-btn" type="button" title="Liste görünümü" aria-label="Liste görünümü">☰</button>
+              <button id="epViewGrid" class="icon-btn" type="button" title="Izgara görünümü" aria-label="Izgara görünümü">⊞</button>
+            </div>
+          </div>
+          <input id="epSearch" class="ep-search" type="search" placeholder="Bölüm ara (ör. 12)..." autocomplete="off" aria-label="Bölüm ara" />
           <div id="seasonTabs" class="tabs"></div>
           <div id="epList" class="ep-list"></div>
         </aside>
       </div>
     </section>
   </main>
+
+  <dialog id="syncModal" class="modal" aria-labelledby="syncTitle">
+    <div class="modal-head">
+      <h2 id="syncTitle">İlerleme Yedekle / Aktar</h2>
+      <button id="syncClose" class="icon-btn" type="button" aria-label="Kapat">✕</button>
+    </div>
+    <p class="modal-desc">İzleme geçmişin, favorilerin ve ayarların yalnızca bu tarayıcıda saklanır. Telefon ve bilgisayar arasında taşımak için dışa aktar veya kodu yapıştır.</p>
+    <div class="modal-actions">
+      <button id="syncDownload" class="btn btn-accent" type="button">⬇ Dosya İndir (.json)</button>
+      <button id="syncCopy" class="btn" type="button">📋 Kodu Kopyala</button>
+      <label class="btn" for="syncFile">⬆ Dosyadan Yükle</label>
+      <input id="syncFile" type="file" accept="application/json,.json" class="hidden" />
+    </div>
+    <label class="modal-label" for="syncText">Aktarım kodu (yapıştır ve Yükle'ye bas):</label>
+    <textarea id="syncText" class="modal-text" rows="4" placeholder="Kopyaladığın aktarım kodunu veya JSON içeriğini buraya yapıştır..."></textarea>
+    <div class="modal-foot">
+      <span id="syncStatus" class="sub" role="status" aria-live="polite"></span>
+      <button id="syncImport" class="btn btn-accent" type="button">İçe Aktar</button>
+    </div>
+  </dialog>
 
   <footer>
     <div><strong>mes-anime</strong> · Türkçe altyazılı anime</div>

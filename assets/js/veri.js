@@ -2,10 +2,11 @@
 import { DEPOLAR, LANG_LABELS } from "./ayarlar.js";
 
 export const seasonOf = ep => { const m = /^s(\d+)-/i.exec(ep.id || ""); return m ? +m[1] : 1; };
+export const episodeNum = ep => { const m = /ep(\d+)$/i.exec(ep.id || ""); return m ? +m[1] : null; };
 export const hasTr = a => a.episodes.some(e => (e.subtitles || []).some(s => s.lang === "tr"));
 const temizYol = p => p.replace(/^\/+|\/+$/g, "");
 
-// "mesflit/opm" veya "mesflit/opm@dal" -> { id, title, category, poster, episodes: [...] }
+// "mesflit/opm" veya "mesflit/opm@dal" -> { id, title, category, poster, genres, description, year, score, episodes: [...] }
 export async function loadRepo(line) {
   const [repo, branch = "main"] = line.split("@");
   const base = `https://raw.githubusercontent.com/${repo}/${branch}`;
@@ -13,10 +14,15 @@ export async function loadRepo(line) {
   if (!res.ok) throw new Error(`${repo}: mes.anime bulunamadı (${res.status})`);
   const m = await res.json();
   const url = p => !p ? "" : /^https?:\/\//.test(p) ? p : `${base}/${p.replace(/^\/+/, "")}`;
+  const genres = Array.isArray(m.genres) && m.genres.length ? m.genres.filter(Boolean) : (m.category ? [m.category] : ["Anime"]);
   return {
     id: m.id || repo.split("/").pop(),
     title: m.title || repo,
-    category: m.category || "Anime",
+    category: m.category || genres[0] || "Anime",
+    genres,
+    description: m.description || "",
+    year: m.year || null,
+    score: m.score || null,
     poster: url(m.poster),
     episodes: (m.episodes || []).filter(e => e && e.path).map(e => {
       const dir = `${base}/${temizYol(e.path)}`;

@@ -41,9 +41,9 @@ def _sira(dil):
 
 
 def anime_bilgisi_bul(ad: str) -> dict:
-    """AniList'ten anime için kapak URL'si ve Türkçe kategori önerisi getirir (hata olursa boş)."""
+    """AniList'ten anime için kapak, kategori, türler, yıl, puan ve özet getirir (hata olursa boş)."""
     sorgu = json.dumps({
-        "query": "query ($s: String) { Media(search: $s, type: ANIME) { title { english romaji } genres coverImage { extraLarge large } } }",
+        "query": "query ($s: String) { Media(search: $s, type: ANIME) { title { english romaji } genres seasonYear averageScore description(asHtml: false) coverImage { extraLarge large } } }",
         "variables": {"s": ad},
     }).encode("utf-8")
     istek = urllib.request.Request(
@@ -57,9 +57,19 @@ def anime_bilgisi_bul(ad: str) -> dict:
     except Exception:
         return {}
     kapak = (veri.get("coverImage") or {}).get("extraLarge") or (veri.get("coverImage") or {}).get("large") or ""
-    turler = veri.get("genres") or []
-    kategori = next((TUR_TR[t] for t in turler if t in TUR_TR), "")
-    return {"kapak": kapak, "kategori": kategori}
+    turler = [TUR_TR[t] for t in (veri.get("genres") or []) if t in TUR_TR]
+    kategori = turler[0] if turler else ""
+    ozet = re.sub(r"<[^>]+>", "", veri.get("description") or "")
+    ozet = re.sub(r"\s+", " ", ozet).strip()
+    puan = round(veri["averageScore"] / 10, 1) if veri.get("averageScore") else None
+    return {
+        "kapak": kapak,
+        "kategori": kategori,
+        "turler": turler,
+        "yil": veri.get("seasonYear"),
+        "puan": puan,
+        "ozet": ozet,
+    }
 
 
 def kapak_indir(url: str, hedef: Path) -> bool:
@@ -111,7 +121,7 @@ def sonraki_bolum(depo: Path, sezon: int) -> int:
     return max((b for s, b, _ in bolumler(depo) if s == sezon), default=0) + 1
 
 
-def guncelle(depo: Path, ad=None, kategori=None, kapak=None, basliklar: dict | None = None) -> dict:
+def guncelle(depo: Path, ad=None, kategori=None, kapak=None, basliklar: dict | None = None, ek: dict | None = None) -> dict:
     """Klasörleri tarayıp mes.anime'yi yeniler. basliklar: {'s1/ep1': 'Özel başlık'}"""
     if not depo.is_dir():
         hata(f"{depo} yok. Önce: python3 mes.py klonla {depo.name}")
@@ -120,6 +130,9 @@ def guncelle(depo: Path, ad=None, kategori=None, kapak=None, basliklar: dict | N
         bilgi["title"] = ad
     if kategori:
         bilgi["category"] = kategori
+    for k, v in (ek or {}).items():
+        if v and not bilgi.get(k):
+            bilgi[k] = v
     if kapak:
         kaynak = Path(kapak)
         if kaynak.is_file():                                     # yerel resim -> depoya kopyala
