@@ -249,7 +249,12 @@ Her video deposunun kökünde durur. JSON biçimindedir, yollar depo köküne g�
     mesflit/opm
     mesflit/baska-anime@dev      # main dışındaki bir dal
 
+    # Uzun animelerde birden fazla depoyu tek anime altında birleştirme:
+    mesflit/bleach-s1 + mesflit/bleach-s2
+    bleach = mesflit/bleach-p1 + mesflit/bleach-p2   # ortak site kimliğiyle
+
 - Sıra = ana sayfadaki sıra. `mes.py yeni` satırı kendisi ekler.
+- **Çoklu depo birleştirme:** 100+ bölümlük serilerde depoları sezonlara/parçalara bölebilirsin (`bleach-s1`, `bleach-s2`). Ya `depolar.txt`'de `+` ile aynı satıra yaz, ya da `mes.py yeni bleach-s2 "Bleach" --kimlik bleach --sezon 2` ile her iki deponun `mes.anime` dosyasına aynı `"id"`yi ver — site bölümleri tek anime kartı ve tek sezon sekmeleri altında otomatik birleştirir (bölüm yollarının çakışmaması için 2. depoyu `--sezon 2` veya `--bolum 51` ile başlat).
 - Bir deponun `mes.anime`'si okunamazsa (yok, bozuk JSON) o anime atlanır, diğerleri görünür.
   Sebep tarayıcı konsolunda yazar.
 

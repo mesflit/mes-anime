@@ -109,7 +109,7 @@ def k_yeni(a):
     yol = depo.hazirla(a.depo)
     if not a.resize_yok:
         depo.resize_kur(yol)
-    katalog.guncelle(yol, ad, kategori or "Anime", kapak, ek=ek_bilgi)
+    katalog.guncelle(yol, ad, kategori or "Anime", kapak, ek=ek_bilgi, kimlik=a.kimlik)
     if a.gonder:
         depo.gonder(yol, f"feat: {ad} eklendi")
 
@@ -233,12 +233,14 @@ def k_sihirbaz(a):
         hata("Anime adı boş olamaz")
     oneri = slug_yap(ad)
     d = input(f"GitHub depo adı ({oneri}): ").strip() or oneri
+    kimlik = input("Mevcut bir animeyle birleşsin mi? Ortak kimlik (ör. bleach, yoksa boş bırak): ").strip() or None
     kategori = input("Kategori (boş bırakırsan AniList'ten otomatik bulunur): ").strip() or None
     kapak = input("Kapak dosya yolu/URL (boş bırakırsan AniList'ten otomatik indirilir): ").strip().strip("'\"") or None
     kaynak = input("Video klasörü/dosyası (şimdi eklemeyeceksen boş bırak): ").strip().strip("'\"") or None
+    sezon = int(input("Başlangıç sezon numarası (1): ").strip() or "1") if kaynak else 1
     k_yeni(argparse.Namespace(
-        depo=d, ad=ad, kategori=kategori, kapak=kapak, kaynak=kaynak,
-        sezon=1, bolum=None, ceviri_yok=False, hiz="veryfast",
+        depo=d, ad=ad, kimlik=kimlik, kategori=kategori, kapak=kapak, kaynak=kaynak,
+        sezon=sezon, bolum=None, ceviri_yok=False, hiz="veryfast",
         kodlayici="oto", paralel=0, resize_yok=False, gonder=a.gonder,
     ))
 
@@ -306,6 +308,7 @@ def main():
     k = komut("yeni", k_yeni, "yeni anime: depo aç, kapak/mes.anime/480p kur, isteğe bağlı bölümleri ekle")
     k.add_argument("depo", help="depo adı (sitedeki kimlik olur, sonradan değiştirme!) örn: deathnote")
     k.add_argument("ad", nargs="?", help='anime adı, örn: "Death Note"')
+    k.add_argument("--kimlik", help="çoklu depo birleştirme: birden fazla depoyu aynı sitede tek anime yapmak için ortak kimlik (ör. bleach)")
     k.add_argument("--kategori", help="boş bırakılırsa AniList'ten otomatik bulunur")
     k.add_argument("--kapak", help="yerel dosya veya URL (boş bırakılırsa AniList'ten otomatik indirilir)")
     k.add_argument("--kaynak", help="video dosyası veya klasör (verilirse bölümler de hemen eklenir)")

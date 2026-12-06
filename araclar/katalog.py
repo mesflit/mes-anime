@@ -121,11 +121,13 @@ def sonraki_bolum(depo: Path, sezon: int) -> int:
     return max((b for s, b, _ in bolumler(depo) if s == sezon), default=0) + 1
 
 
-def guncelle(depo: Path, ad=None, kategori=None, kapak=None, basliklar: dict | None = None, ek: dict | None = None) -> dict:
+def guncelle(depo: Path, ad=None, kategori=None, kapak=None, basliklar: dict | None = None, ek: dict | None = None, kimlik: str | None = None) -> dict:
     """Klasörleri tarayıp mes.anime'yi yeniler. basliklar: {'s1/ep1': 'Özel başlık'}"""
     if not depo.is_dir():
         hata(f"{depo} yok. Önce: python3 mes.py klonla {depo.name}")
     bilgi = oku(depo)
+    if kimlik:
+        bilgi["id"] = kimlik
     if ad:
         bilgi["title"] = ad
     if kategori:

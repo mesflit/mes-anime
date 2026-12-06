@@ -1,5 +1,6 @@
 # Sitede görünecek anime depoları (her satıra bir tane).
-# Her deponun kökünde mes.anime dosyası olmalı: python3 scripts/mesanime.py <depo>
+# Her deponun kökünde mes.anime dosyası olmalı: python3 mes.py guncelle <depo>
 # Farklı dal için: kullanici/depo@dal
+# Çoklu depo birleştirme: kullanici/bleach-s1 + kullanici/bleach-s2  (veya: bleach = kullanici/a + kullanici/b)
 mesflit/opm
 mesflit/deathnote

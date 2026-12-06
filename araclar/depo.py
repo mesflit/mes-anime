@@ -111,11 +111,20 @@ def gonder(depo: Path, mesaj: str, yollar: list[str] | None = None) -> bool:
 
 
 def sitede_mi(depo: str) -> bool:
-    """data/depolar.txt'de bu depo var mı?"""
+    """data/depolar.txt'de bu depo var mı? ('a + b' ve 'id = a + b' satırlarını da tanır.)"""
     if not DEPOLAR_TXT.exists():
         return False
-    return any(s.split("#")[0].strip().split("@")[0] == f"{KULLANICI}/{depo}"
-               for s in DEPOLAR_TXT.read_text(encoding="utf-8").splitlines())
+    hedef = f"{KULLANICI}/{depo}"
+    for satir in DEPOLAR_TXT.read_text(encoding="utf-8").splitlines():
+        temiz = satir.split("#")[0].strip()
+        if not temiz:
+            continue
+        if "=" in temiz and "/" not in temiz.split("=", 1)[0]:
+            temiz = temiz.split("=", 1)[1].strip()
+        for parca in temiz.split("+"):
+            if parca.strip().split("@")[0] == hedef:
+                return True
+    return False
 
 
 def siteye_ekle(depo: str, gonder_mi: bool = True):
