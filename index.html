@@ -92,10 +92,18 @@
 
           <section id="commentsSection" class="comments-box" aria-label="Bölüm yorumları">
             <div class="comments-head">
-              <h2>Bölüm Yorumları</h2>
-              <span class="sub">GitHub hesabıyla yorum yap</span>
+              <div>
+                <h2>💬 Bölüm Yorumları</h2>
+                <span class="sub">GitHub hesabıyla yorum yap</span>
+              </div>
+              <div class="comments-acts">
+                <button id="commentsExpand" class="btn btn-sm hidden" type="button" title="Yorum alanını genişlet/daralt">⤢ Genişlet</button>
+                <button id="commentsToggle" class="btn btn-sm" type="button" aria-expanded="false" aria-controls="commentsBody">Yorumları Göster ▼</button>
+              </div>
             </div>
-            <div id="commentsMount"></div>
+            <div id="commentsBody" class="comments-body hidden">
+              <div id="commentsMount"></div>
+            </div>
           </section>
         </div>
         <aside class="ep-panel" aria-label="Bölümler">
