@@ -12,12 +12,19 @@ Yeni bölüm için mes-anime'ye dokunmak gerekmez, sadece video deposuna push ed
 
 ## Hızlı başlangıç
 
-    python3 mes.py yeni deathnote "Death Note" --kategori Gerilim --kapak kapak.jpg
-    python3 mes.py ekle deathnote /sdcard/Download/deathnote/
+    python3 mes.py sihirbaz                                     # adım adım sorarak ekler
+    # veya tek komutla (kapak + kategori AniList'ten otomatik bulunur, 480p workflow kurulur):
+    python3 mes.py yeni deathnote "Death Note" --kaynak ~/İndirilenler/deathnote/
 
-Bu kadar. İlk komut GitHub'da depoyu açar, `mes.anime`'yi oluşturur ve siteye ekler.
-İkincisi klasördeki tüm videoları sırayla şifreler, altyazılarını hazırlar ve her bölümü
-ayrı ayrı gönderir. Birkaç dakika sonra sitede görünür.
+İstersen iki adımda da yapabilirsin:
+
+    python3 mes.py yeni deathnote "Death Note"
+    python3 mes.py ekle deathnote ~/İndirilenler/deathnote/
+
+İlk komut GitHub'da depoyu açar, kapağı ve kategoriyi otomatik bulur, 480p iş akışını kurar,
+`mes.anime`'yi oluşturur ve siteye ekler. İkincisi (NVIDIA GPU varsa `h264_nvenc` + paralel
+kodlamayla) videoları şifreler, altyazıları hazırlar ve her bölümü ayrı ayrı gönderir.
+Yarıda kesilirse aynı komutu `--devam` ile tekrar çalıştırman yeterli.
 
 ## Özellikler
 
@@ -85,10 +92,11 @@ Video depoları mes-anime'nin **yanında** durur (`mes.py` onları `../<depo>` o
 Telefonda (Termux):
 
     pkg install -y git gh python ffmpeg
-    pip install deep-translator          # otomatik Türkçe çeviri için
     gh auth login                        # "yeni" komutunun depo açabilmesi için
     git clone https://github.com/mesflit/mes-anime.git && cd mes-anime
     python3 mes.py anahtar               # şifre anahtarını siteden alıp bu cihaza kaydeder
+
+Harici Python paketi gerekmez (otomatik Türkçe çeviri standart kütüphaneyle çalışır).
 
 PC'de: git, Python, ffmpeg ve [gh](https://cli.github.com) kur, sonra son dört satır aynı
 (Windows'ta `python3` yerine `python`).
@@ -133,14 +141,21 @@ Aynı animeye aynı anda iki cihazdan bölüm ekleme.
 Hepsi mes-anime klasöründen çalıştırılır. `python3 mes.py <komut> -h` ayrıntıları gösterir.
 Gönderme (git push) istemezsen her komuta `--gonderme` ekle.
 
+### sihirbaz — adım adım ekleme
+
+    python3 mes.py sihirbaz      # veya argümansız: python3 mes.py
+
+Komut ezberlemeden Türkçe sorularla yeni anime açar veya var olan animeye bölüm ekler.
+
 ### yeni — yeni anime
 
-    python3 mes.py yeni <depo> "<Anime Adı>" [--kategori Aksiyon] [--kapak resim.jpg]
+    python3 mes.py yeni <depo> ["<Anime Adı>"] [--kategori Gerilim] [--kapak resim.jpg] [--kaynak klasör]
 
-1. GitHub'da `mesflit/<depo>` yoksa **herkese açık** olarak açar (`gh` gerekir; yoksa elle aç)
-2. Videolar olmadan `../<depo>`'ya klonlar
-3. `mes.anime` oluşturur, kapağı depoya `poster.jpg` olarak kopyalar ve gönderir
-4. `data/depolar.txt`'ye ekler ve mes-anime'yi gönderir
+1. `--kapak` veya `--kategori` verilmezse AniList'ten otomatik bulur
+2. GitHub'da `mesflit/<depo>` yoksa **herkese açık** olarak açar (`gh` gerekir; yoksa elle aç)
+3. Videolar olmadan `../<depo>`'ya klonlar, 480p `resize.py` + Actions iş akışını kurar (`--resize-yok` ile kapatılabilir)
+4. `mes.anime` + `poster.jpg` oluşturup gönderir; `--kaynak` verildiyse bölümleri de hemen ekler
+5. `data/depolar.txt`'ye ekler ve mes-anime'yi gönderir
 
 `<depo>` adı sitedeki kimlik olur (linkler `#/izle/<depo>/...`). **Sonradan değiştirme.**
 
@@ -152,23 +167,24 @@ Gönderme (git push) istemezsen her komuta `--gonderme` ekle.
 |---|---|
 | `--sezon 2` | Sezon numarası (varsayılan 1) |
 | `--bolum 5` | İlk bölüm numarası (varsayılan: o sezonun son bölümü + 1) |
+| `--devam` | Klasörde zaten ekli bölümleri atlar, kaldığı yerden devam eder |
+| `--kodlayici oto` | Video kodlayıcı: `oto` (RTX/NVIDIA varsa `nvenc`, yoksa `cpu`), `nvenc`, `cpu` |
+| `--paralel 3` | Aynı anda kodlanacak bölüm sayısı (`0`: otomatik — GPU'da 3, CPU'da 1) |
 | `--baslik "Ad"` | Bölüm başlığı (tek dosyada; varsayılan "N. Sezon M. Bölüm") |
 | `--altyazi tr:dosya.srt` | Hazır altyazı (tek dosyada; tekrar verilebilir). Dil yazılmazsa `tr` |
 | `--ceviri-yok` | İngilizceden Türkçeye çevirme |
 | `--hiz ultrafast` | ffmpeg hızı (`ultrafast` hızlı ama büyük dosya, `medium` yavaş ama küçük) |
 
-Her video için sırayla:
+Her video için:
 
-1. **Video**: Japonca ses varsa onu, yoksa ilk sesi seçer; 6 sn'lik AES-128 şifreli HLS yapar
-2. **Altyazı**: `--altyazi` verilenler -> yoksa videodaki metin altyazı (İngilizce öncelikli) `en.vtt`
-   -> `tr.vtt` yoksa otomatik çeviri. Hepsi temizlenir (fansub notları, ASS çizimleri, tekrarlar)
+1. **Video**: Japonca ses varsa onu, yoksa ilk sesi seçer; 6 sn'lik AES-128 şifreli HLS yapar (NVIDIA GPU varsa `h264_nvenc` ile çok daha hızlı)
+2. **Altyazı**: `--altyazi` verilenler -> videodaki gömülü Türkçe (`tr.vtt`) ve İngilizce (`en.vtt`) -> `tr.vtt` yoksa otomatik çeviri. Hepsi temizlenir (fansub notları, ASS çizimleri, tekrarlar)
 3. **mes.anime** güncellenir
-4. **Gönderilir** (commit + push) ve yüklenen `.ts` dosyaları diskten silinir
+4. **Gönderilir** (commit + push) ve yüklenen `.ts` dosyaları diskten silinir (birden fazla bölümde sonraki bölümler push sırasında paralel kodlanır)
 
 Klasör verilirse videolar doğal sırayla işlenir (`bolum2` < `bolum10`); başlamadan önce
 hangi dosyanın hangi bölüm olacağı listelenir. Her bölüm ayrı gönderildiği için yarıda
-kesilirse yapılanlar kaybolmaz; kalanlar için aynı komutu kalan dosyalarla tekrar çalıştır
-(numara kendiliğinden devam eder).
+kesilirse yapılanlar kaybolmaz; kalanlar için aynı komutu `--devam` ile tekrar çalıştır.
 
 ### guncelle — listeyi yenile
 
@@ -273,7 +289,7 @@ menüden iptal edilebilir. Menü dışarı tıklayınca veya Esc ile kapanır.
 | `Site okunamadı` | İnternet var mı? Site adresi farklıysa `MES_SITE=https://adres/` |
 | Yeni bölüm sitede oynamıyor ama eskiler oynuyor | Anahtar farklı: `python3 mes.py anahtar` ile kontrol et, bölümü tekrar ekle |
 | `rejected` (push reddedildi) | Diğer cihaz önce göndermiş: o depoda `git pull`, sonra tekrar |
-| `Türkçe çeviri atlandı` | `pip install deep-translator`, sonra `python3 mes.py altyazi cevir <depo>` |
+| `Türkçe altyazı yapılamadı` | İnternet/hız sınırı geçici olabilir; sonra `python3 mes.py altyazi cevir <depo>` |
 | `Altyazı resim formatında` | Videonun yanına `.sup` kaydedildi. `.srt` bul, `--altyazi tr:dosya.srt` ile tekrar ekle |
 | `gh yok` | `pkg install gh && gh auth login` ya da depoyu github.com/new'den elle aç (herkese açık) |
 | Anime sitede yok | `data/depolar.txt`'de var mı? Deponun `mes.anime`'si geçerli JSON mu? |

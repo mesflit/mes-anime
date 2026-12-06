@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """mes-anime yönetim aracı. Tüm işler tek komutla:
 
-  Yeni anime (GitHub'da depo açar, mes.anime oluşturur, siteye ekler):
+  Sihirbaz (adım adım sorarak yeni anime/bölüm ekler):
+    python3 mes.py sihirbaz
+
+  Tek komutla yeni anime + tüm bölümler (kapak ve kategori AniList'ten otomatik bulunur):
+    python3 mes.py yeni deathnote "Death Note" --kaynak ~/İndirilenler/deathnote/
+
+  Sadece yeni anime deposu aç:
     python3 mes.py yeni deathnote "Death Note" --kategori Gerilim --kapak kapak.jpg
 
-  Bölüm ekle (dosya ya da klasör; numara kendiliğinden devam eder, her bölüm ayrı gönderilir):
-    python3 mes.py ekle deathnote /sdcard/Download/dn01.mkv
-    python3 mes.py ekle deathnote /sdcard/Download/deathnote/          # klasördeki hepsi
+  Bölüm ekle (GPU varsa otomatik NVENC + paralel kodlama; yarıda kaldıysa --devam):
+    python3 mes.py ekle deathnote ~/İndirilenler/deathnote/
+    python3 mes.py ekle deathnote ~/İndirilenler/deathnote/ --devam
     python3 mes.py ekle opm bolum.mkv --sezon 3 --bolum 13 --baslik "Final"
 
   Diğer:
@@ -21,11 +27,14 @@ Gönderme (git push) istemezsen her komuta --gonderme ekle.
 import argparse
 import os
 import re
+import shutil
 import sys
+import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from araclar import altyazi, depo, katalog, video
-from araclar import ayar
+from araclar import altyazi, ayar, depo, katalog, video
 from araclar.ayar import VIDEO_UZANTILARI, gizli_anahtar, hata
 
 
@@ -42,14 +51,82 @@ def videolari_bul(yol: Path) -> list:
     hata(f"{yol} bulunamadı")
 
 
+def slug_yap(ad: str) -> str:
+    """'Death Note!' -> 'deathnote' benzeri depo adı önerisi."""
+    cev = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
+    s = re.sub(r"[^a-z0-9]+", "", ad.translate(cev).lower())
+    return s or "anime"
+
+
+def _bolum_hazirla(no: int, v: Path, gecici: Path, a, kodlayici: str, sessiz: bool):
+    """Tek bölümü geçici klasörde şifreler ve altyazılarını hazırlar."""
+    t0 = time.monotonic()
+    if gecici.exists():
+        shutil.rmtree(gecici)
+    gecici.mkdir(parents=True, exist_ok=True)
+    video.hls_yap(v, gecici, a.hiz, kodlayici=kodlayici, sessiz=sessiz)
+    altyazi.hazirla(v, gecici, a.altyazi, turkce=not a.ceviri_yok, sessiz=sessiz)
+    sure = int(time.monotonic() - t0)
+    mb = sum(f.stat().st_size for f in gecici.glob("*.ts")) / (1024 * 1024)
+    diller = ",".join(sorted(f.stem for f in gecici.glob("*.vtt"))) or "yok"
+    print(f"🎞️  s{a.sezon}/ep{no} hazır ({sure} sn, {mb:.0f} MB, altyazı: {diller}) ← {v.name}")
+    return gecici
+
+
+def _bolum_yerlestir(yol: Path, klasor: str, gecici: Path, baslik: str | None, gonder: bool, mesaj: str):
+    """Hazır geçici klasörü depoya taşır, mes.anime'yi günceller ve isteğe bağlı gönderir."""
+    hedef = yol / klasor
+    hedef.parent.mkdir(parents=True, exist_ok=True)
+    if hedef.exists():
+        shutil.rmtree(hedef)
+    shutil.move(str(gecici), str(hedef))
+    katalog.guncelle(yol, basliklar={klasor: baslik} if baslik else None)
+    if gonder:
+        depo.gonder(yol, mesaj, yollar=[klasor, katalog.DOSYA])
+
+
 # ---------- komutlar ----------
 
 def k_yeni(a):
+    ad = a.ad or a.depo
+    kategori = a.kategori
+    kapak = a.kapak
+    if not kapak or not kategori:
+        bulunan = katalog.anime_bilgisi_bul(ad)
+        if not kapak and bulunan.get("kapak"):
+            kapak = bulunan["kapak"]
+            print(f"🖼️  Kapak otomatik bulundu (AniList)")
+        if not kategori and bulunan.get("kategori"):
+            kategori = bulunan["kategori"]
+            print(f"🏷️  Kategori otomatik seçildi: {kategori}")
+
     depo.olustur(a.depo)
     yol = depo.hazirla(a.depo)
-    katalog.guncelle(yol, a.ad, a.kategori or "Anime", a.kapak)
+    if not a.resize_yok:
+        depo.resize_kur(yol)
+    katalog.guncelle(yol, ad, kategori or "Anime", kapak)
     if a.gonder:
-        depo.gonder(yol, f"feat: {a.ad} eklendi")
+        depo.gonder(yol, f"feat: {ad} eklendi")
+
+    if a.kaynak:
+        ekle_arg = argparse.Namespace(
+            depo=a.depo,
+            kaynak=a.kaynak,
+            sezon=a.sezon,
+            bolum=a.bolum,
+            baslik=None,
+            altyazi=None,
+            ceviri_yok=a.ceviri_yok,
+            hiz=a.hiz,
+            kodlayici=a.kodlayici,
+            paralel=a.paralel,
+            devam=True,
+            gonder=a.gonder,
+        )
+        k_ekle(ekle_arg)
+        depo.siteye_ekle(a.depo, a.gonder)
+        return
+
     depo.siteye_ekle(a.depo, a.gonder)
     print(f"\n🎉 Hazır. Bölüm eklemek için:\n   python3 mes.py ekle {a.depo} <video veya klasör>")
 
@@ -64,27 +141,101 @@ def k_ekle(a):
     yol = depo.hazirla(a.depo)
     if not katalog.oku(yol).get("title"):
         hata(f"{a.depo} için mes.anime yok. Önce: python3 mes.py yeni {a.depo} \"Anime Adı\"")
-    no = a.bolum or katalog.sonraki_bolum(yol, a.sezon)
 
-    print(f"🎬 {len(videolar)} video -> {a.depo} {a.sezon}. sezon, {no}. bölümden itibaren")
-    for v in videolar:
+    if a.devam:
+        mevcut = {b for s, b, _ in katalog.bolumler(yol) if s == a.sezon}
+        basla = a.bolum or 1
+        isler = [(basla + i, v) for i, v in enumerate(videolar) if (basla + i) not in mevcut]
+        if not isler:
+            print(f"✅ {a.depo} {a.sezon}. sezonda tüm {len(videolar)} bölüm zaten ekli.")
+            return
+    else:
+        basla = a.bolum or katalog.sonraki_bolum(yol, a.sezon)
+        isler = [(basla + i, v) for i, v in enumerate(videolar)]
+
+    kodlayici = video.kodlayici_sec(a.kodlayici)
+    paralel = a.paralel if a.paralel > 0 else (3 if kodlayici == "nvenc" and len(isler) > 1 else 1)
+
+    print(f"🎬 {len(isler)} bölüm -> {a.depo} {a.sezon}. sezon | kodlayıcı: {kodlayici} | paralel: {paralel}")
+    for no, v in isler:
         print(f"   {a.sezon}x{no:02d}  {v.name}")
-        no += 1
-    no -= len(videolar)
 
-    for i, v in enumerate(videolar, 1):
+    # Tek bölümse doğrudan ve canlı ilerleme çubuğuyla işle
+    if len(isler) == 1:
+        no, v = isler[0]
         klasor = f"s{a.sezon}/ep{no}"
-        print(f"\n━━ [{i}/{len(videolar)}] {klasor} ← {v.name}")
-        video.hls_yap(v, yol / klasor, a.hiz)
-        altyazi.hazirla(v, yol / klasor, a.altyazi, turkce=not a.ceviri_yok)
+        print(f"\n━━ [1/1] {klasor} ← {v.name}")
+        video.hls_yap(v, yol / klasor, a.hiz, kodlayici=kodlayici, sessiz=False)
+        altyazi.hazirla(v, yol / klasor, a.altyazi, turkce=not a.ceviri_yok, sessiz=False)
         katalog.guncelle(yol, basliklar={klasor: a.baslik} if a.baslik else None)
         if a.gonder:
-            depo.gonder(yol, f"feat: S{a.sezon} B{no}")
-        no += 1
+            depo.gonder(yol, f"feat: S{a.sezon} B{no}", yollar=[klasor, katalog.DOSYA])
+    else:
+        # Birden fazla bölüm: paralel kodlama + sıralı commit/push (disk taşmaz, upload ve encode örtüşür)
+        tmp_kok = yol.parent / f".mes_gecici_{a.depo}"
+        tmp_kok.mkdir(parents=True, exist_ok=True)
+        max_aktif = paralel + 1
+        kuyruk = deque()
+        it = iter(isler)
+        tamam = 0
+        try:
+            with ThreadPoolExecutor(max_workers=paralel) as havuz:
+                def doldur():
+                    while len(kuyruk) < max_aktif:
+                        try:
+                            no, v = next(it)
+                        except StopIteration:
+                            break
+                        gecici = tmp_kok / f"s{a.sezon}_ep{no}"
+                        kuyruk.append((no, v, havuz.submit(_bolum_hazirla, no, v, gecici, a, kodlayici, True)))
+
+                doldur()
+                while kuyruk:
+                    no, v, fut = kuyruk.popleft()
+                    gecici = fut.result()
+                    doldur()                          # bu bölüm push edilirken yenisi hemen kodlanmaya başlasın
+                    tamam += 1
+                    klasor = f"s{a.sezon}/ep{no}"
+                    print(f"\n━━ [{tamam}/{len(isler)}] {klasor} yerleştiriliyor...")
+                    _bolum_yerlestir(yol, klasor, gecici, a.baslik, a.gonder, f"feat: S{a.sezon} B{no}")
+        finally:
+            shutil.rmtree(tmp_kok, ignore_errors=True)
 
     if not depo.sitede_mi(a.depo):
         print(f"\n⚠️  {a.depo} sitede listelenmiyor. Eklemek için: python3 mes.py yeni {a.depo} \"Ad\"")
     print("\n🎉 Bitti." + (" Birkaç dakika içinde sitede görünür." if a.gonder else " (gönderilmedi)"))
+
+
+def k_sihirbaz(a):
+    """Adım adım Türkçe sorularla yeni anime veya bölüm ekler."""
+    print("✨ MesAnime Sihirbazı\n")
+    islem = (input("Ne yapmak istersin? [1] Yeni anime ekle  [2] Var olan animeye bölüm ekle (1): ").strip() or "1")
+    if islem == "2":
+        d = input("Depo adı (ör. opm, deathnote): ").strip()
+        if not d:
+            hata("Depo adı boş olamaz")
+        kaynak = input("Video dosyası veya klasör yolu: ").strip().strip("'\"")
+        sezon = int(input("Sezon numarası (1): ").strip() or "1")
+        devam = (input("Zaten ekli bölümler atlansın mı? [E/h] (E): ").strip().lower() != "h")
+        k_ekle(argparse.Namespace(
+            depo=d, kaynak=kaynak, sezon=sezon, bolum=None, baslik=None, altyazi=None,
+            ceviri_yok=False, hiz="veryfast", kodlayici="oto", paralel=0, devam=devam, gonder=a.gonder,
+        ))
+        return
+
+    ad = input("Anime adı (ör. Death Note): ").strip()
+    if not ad:
+        hata("Anime adı boş olamaz")
+    oneri = slug_yap(ad)
+    d = input(f"GitHub depo adı ({oneri}): ").strip() or oneri
+    kategori = input("Kategori (boş bırakırsan AniList'ten otomatik bulunur): ").strip() or None
+    kapak = input("Kapak dosya yolu/URL (boş bırakırsan AniList'ten otomatik indirilir): ").strip().strip("'\"") or None
+    kaynak = input("Video klasörü/dosyası (şimdi eklemeyeceksen boş bırak): ").strip().strip("'\"") or None
+    k_yeni(argparse.Namespace(
+        depo=d, ad=ad, kategori=kategori, kapak=kapak, kaynak=kaynak,
+        sezon=1, bolum=None, ceviri_yok=False, hiz="veryfast",
+        kodlayici="oto", paralel=0, resize_yok=False, gonder=a.gonder,
+    ))
 
 
 def k_guncelle(a):
@@ -137,7 +288,7 @@ def main():
         except (AttributeError, ValueError):
             pass
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    alt = p.add_subparsers(dest="komut", required=True, metavar="komut")
+    alt = p.add_subparsers(dest="komut", metavar="komut")
 
     def komut(ad, fonk, yardim):
         k = alt.add_parser(ad, help=yardim)
@@ -145,11 +296,21 @@ def main():
         k.set_defaults(fonk=fonk)
         return k
 
-    k = komut("yeni", k_yeni, "yeni anime: depo aç, mes.anime oluştur, siteye ekle")
+    komut("sihirbaz", k_sihirbaz, "adım adım sorarak yeni anime veya bölüm ekle")
+
+    k = komut("yeni", k_yeni, "yeni anime: depo aç, kapak/mes.anime/480p kur, isteğe bağlı bölümleri ekle")
     k.add_argument("depo", help="depo adı (sitedeki kimlik olur, sonradan değiştirme!) örn: deathnote")
-    k.add_argument("ad", help='anime adı, örn: "Death Note"')
-    k.add_argument("--kategori", help="örn: Aksiyon")
-    k.add_argument("--kapak", help="kapak resmi (yerel dosya) veya URL")
+    k.add_argument("ad", nargs="?", help='anime adı, örn: "Death Note"')
+    k.add_argument("--kategori", help="boş bırakılırsa AniList'ten otomatik bulunur")
+    k.add_argument("--kapak", help="yerel dosya veya URL (boş bırakılırsa AniList'ten otomatik indirilir)")
+    k.add_argument("--kaynak", help="video dosyası veya klasör (verilirse bölümler de hemen eklenir)")
+    k.add_argument("--sezon", type=int, default=1, help="sezon numarası (varsayılan 1)")
+    k.add_argument("--bolum", type=int, help="ilk bölüm numarası")
+    k.add_argument("--ceviri-yok", action="store_true", help="İngilizceden Türkçe çeviri yapma")
+    k.add_argument("--hiz", default="veryfast", help="ffmpeg preset: ultrafast/veryfast/medium")
+    k.add_argument("--kodlayici", choices=["oto", "nvenc", "cpu"], default="oto", help="video kodlayıcı (varsayılan: oto)")
+    k.add_argument("--paralel", type=int, default=0, help="aynı anda kodlanacak bölüm (0: otomatik)")
+    k.add_argument("--resize-yok", action="store_true", help="480p resize.py / Actions iş akışını ekleme")
 
     k = komut("ekle", k_ekle, "video(lar)ı şifreleyip bölüm olarak ekle")
     k.add_argument("depo")
@@ -160,6 +321,9 @@ def main():
     k.add_argument("--altyazi", action="append", help="hazır altyazı, örn: tr:altyazi.srt (tekrar verilebilir)")
     k.add_argument("--ceviri-yok", action="store_true", help="İngilizceden Türkçe çeviri yapma")
     k.add_argument("--hiz", default="veryfast", help="ffmpeg preset: ultrafast/veryfast/medium")
+    k.add_argument("--kodlayici", choices=["oto", "nvenc", "cpu"], default="oto", help="video kodlayıcı (varsayılan: oto)")
+    k.add_argument("--paralel", type=int, default=0, help="aynı anda kodlanacak bölüm (0: otomatik)")
+    k.add_argument("--devam", action="store_true", help="klasörde zaten ekli bölümleri atlayıp kaldığı yerden devam et")
 
     k = komut("guncelle", k_guncelle, "klasörlere bakıp mes.anime'yi yenile")
     k.add_argument("depo")
@@ -176,10 +340,16 @@ def main():
     k.add_argument("--hepsi", action="store_true", help="cevir: var olan tr.vtt'lerin de üzerine yaz")
 
     a = p.parse_args()
+    if not a.komut:
+        if sys.stdin.isatty():
+            k_sihirbaz(argparse.Namespace(gonder=True))
+            return
+        p.print_help()
+        return
     try:
         a.fonk(a)
     except KeyboardInterrupt:
-        sys.exit("\n⛔ Durduruldu. Yarım kalan bölümü tekrar eklemek için aynı komutu --bolum ile çalıştır.")
+        sys.exit("\n⛔ Durduruldu. Kaldığın yerden devam etmek için aynı komutu --devam ile çalıştır.")
 
 
 if __name__ == "__main__":

@@ -10,16 +10,70 @@ Bölüm klasörleri sN/epM düzenindedir. Var olan başlıklar ve bilinmeyen ala
 import json
 import re
 import shutil
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from .ayar import hata
 
 DOSYA = "mes.anime"
 KLASOR = re.compile(r"^s(\d+)/ep(\d+)$")
+TUR_TR = {
+    "Action": "Aksiyon",
+    "Adventure": "Macera",
+    "Comedy": "Komedi",
+    "Drama": "Dram",
+    "Fantasy": "Fantastik",
+    "Horror": "Korku",
+    "Mystery": "Gizem",
+    "Psychological": "Psikolojik",
+    "Romance": "Romantik",
+    "Sci-Fi": "Bilim Kurgu",
+    "Slice of Life": "Günlük Yaşam",
+    "Sports": "Spor",
+    "Supernatural": "Doğaüstü",
+    "Thriller": "Gerilim",
+}
 
 
 def _sira(dil):
     return (0 if dil == "tr" else 1 if dil == "en" else 2, dil)
+
+
+def anime_bilgisi_bul(ad: str) -> dict:
+    """AniList'ten anime için kapak URL'si ve Türkçe kategori önerisi getirir (hata olursa boş)."""
+    sorgu = json.dumps({
+        "query": "query ($s: String) { Media(search: $s, type: ANIME) { title { english romaji } genres coverImage { extraLarge large } } }",
+        "variables": {"s": ad},
+    }).encode("utf-8")
+    istek = urllib.request.Request(
+        "https://graphql.anilist.co",
+        data=sorgu,
+        headers={"Content-Type": "application/json", "User-Agent": "mes-anime/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(istek, timeout=15) as r:
+            veri = json.loads(r.read().decode("utf-8")).get("data", {}).get("Media") or {}
+    except Exception:
+        return {}
+    kapak = (veri.get("coverImage") or {}).get("extraLarge") or (veri.get("coverImage") or {}).get("large") or ""
+    turler = veri.get("genres") or []
+    kategori = next((TUR_TR[t] for t in turler if t in TUR_TR), "")
+    return {"kapak": kapak, "kategori": kategori}
+
+
+def kapak_indir(url: str, hedef: Path) -> bool:
+    """Verilen URL'deki kapak resmini hedef dosyaya indirir."""
+    istek = urllib.request.Request(url, headers={"User-Agent": "mes-anime/1.0"})
+    try:
+        with urllib.request.urlopen(istek, timeout=20) as r:
+            icerik = r.read()
+        if len(icerik) < 1024:
+            return False
+        hedef.write_bytes(icerik)
+        return True
+    except Exception:
+        return False
 
 
 def oku(depo: Path) -> dict:
@@ -73,6 +127,8 @@ def guncelle(depo: Path, ad=None, kategori=None, kapak=None, basliklar: dict | N
             if kaynak.resolve() != hedef.resolve():
                 shutil.copyfile(kaynak, hedef)
             bilgi["poster"] = hedef.name
+        elif kapak.startswith(("http://", "https://")) and kapak_indir(kapak, depo / "poster.jpg"):
+            bilgi["poster"] = "poster.jpg"
         else:
             bilgi["poster"] = kapak                              # URL veya depodaki dosya adı
     if not bilgi.get("title"):

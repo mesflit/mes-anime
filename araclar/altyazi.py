@@ -2,16 +2,23 @@
 
 Her bölüm klasöründe altyazılar <dil>.vtt adıyla durur (tr.vtt, en.vtt).
 """
+import json
 import re
 import shutil
 import tempfile
+import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from .ayar import calistir
 from .video import akislar
 
 RESIM_KODEKLERI = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"}
+_CEVIRI_KILIT = threading.Lock()
+_SON_ISTEK = 0.0
 
 # ---------- VTT okuma / yazma / temizleme ----------
 
@@ -86,18 +93,29 @@ def dosyayi_temizle(vtt: Path) -> int:
 
 def ekle(kaynak: Path, hedef: Path):
     """Hazır altyazı dosyasını (.srt, .ass, .vtt) temiz VTT olarak hedefe yazar."""
-    calistir(["ffmpeg", "-v", "error", "-y", "-i", kaynak, hedef])
+    calistir(["ffmpeg", "-v", "error", "-y", "-i", kaynak, hedef], sessiz=True)
     dosyayi_temizle(hedef)
 
 
-def cikar(video: Path, klasor: Path) -> str | None:
-    """Videodaki metin altyazıyı (İngilizce öncelikli) klasor/en.vtt olarak çıkarır.
+def _akis_sec(metin: list, diller: tuple[str, ...]) -> int | None:
+    """Verilen dillerden ilk metin akışını seçer (CC/SDH olmayanı tercih eder)."""
+    adaylar = [x for x in metin if x[1].get("tags", {}).get("language", "").lower() in diller]
+    if not adaylar:
+        return None
+    normal = [x for x in adaylar if not re.search(r"\b(cc|sdh|signs|songs)\b", x[1].get("tags", {}).get("title", ""), re.I)]
+    return (normal or adaylar)[0][0]
 
-    Döndürür: yazılan dil ("en") veya None. Resim altyazıyı .sup olarak videonun yanına kaydeder.
+
+def cikar(video: Path, klasor: Path, sessiz: bool = False) -> str | None:
+    """Videodaki metin altyazıları (Türkçe varsa tr.vtt, İngilizce varsa en.vtt) çıkarır.
+
+    Döndürür: çıkarılan öncelikli dil ("tr" veya "en") veya None.
+    Resim altyazıyı .sup olarak videonun yanına kaydeder.
     """
     liste = akislar(video, "s")
     if not liste:
-        print("⚠️  Videoda gömülü altyazı yok.")
+        if not sessiz:
+            print("⚠️  Videoda gömülü altyazı yok.")
         return None
     metin = [(i, s) for i, s in enumerate(liste) if s.get("codec_name") not in RESIM_KODEKLERI]
     if not metin:
@@ -106,40 +124,83 @@ def cikar(video: Path, klasor: Path) -> str | None:
         print(f"⚠️  Altyazı resim formatında, metne çevrilemez. OCR için kaydedildi: {sup}")
         print("    .srt bulursan: --altyazi tr:dosya.srt")
         return None
-    ing = [x for x in metin if x[1].get("tags", {}).get("language", "").lower() in ("eng", "en")]
-    i = (ing or metin)[0][0]
-    hedef = klasor / "en.vtt"
-    calistir(["ffmpeg", "-v", "error", "-y", "-i", video, "-map", f"0:s:{i}", hedef])
-    n = dosyayi_temizle(hedef)
-    print(f"📝 en.vtt: {n} satır")
-    return "en"
 
-# ---------- çeviri ----------
+    cikan = []
+    tr_i = _akis_sec(metin, ("tur", "tr"))
+    if tr_i is not None and not (klasor / "tr.vtt").exists():
+        hedef = klasor / "tr.vtt"
+        calistir(["ffmpeg", "-v", "error", "-y", "-i", video, "-map", f"0:s:{tr_i}", hedef], sessiz=True)
+        n = dosyayi_temizle(hedef)
+        if not sessiz:
+            print(f"📝 tr.vtt (gömülü): {n} satır")
+        cikan.append("tr")
+
+    en_i = _akis_sec(metin, ("eng", "en"))
+    if en_i is None and not cikan:
+        en_i = metin[0][0]
+    if en_i is not None and not (klasor / "en.vtt").exists():
+        hedef = klasor / "en.vtt"
+        calistir(["ffmpeg", "-v", "error", "-y", "-i", video, "-map", f"0:s:{en_i}", hedef], sessiz=True)
+        n = dosyayi_temizle(hedef)
+        if not sessiz:
+            print(f"📝 en.vtt: {n} satır")
+        cikan.append("en")
+
+    return cikan[0] if cikan else None
+
+# ---------- çeviri (harici paket gerektirmez) ----------
 
 
 def ceviri_var_mi() -> bool:
-    try:
-        import deep_translator  # noqa: F401
-        return True
-    except ImportError:
-        return False
+    """Standart kütüphane ile Google Translate gtx uç noktası her zaman hazır."""
+    return True
 
 
-def _toplu_cevir(cevirmen, yazilar):
+def _gtx_cevir(metin: str, kaynak: str = "en", hedef: str = "tr") -> str:
+    """translate.googleapis.com gtx uç noktası (POST, standart kütüphane)."""
+    global _SON_ISTEK
+    with _CEVIRI_KILIT:                                     # paralel işlerde hız sınırını koru
+        bekle = 1.2 - (time.monotonic() - _SON_ISTEK)
+        if bekle > 0:
+            time.sleep(bekle)
+        veri = urllib.parse.urlencode({
+            "client": "gtx", "sl": kaynak, "tl": hedef, "dt": "t", "q": metin,
+        }).encode("utf-8")
+        istek = urllib.request.Request(
+            "https://translate.googleapis.com/translate_a/single",
+            data=veri,
+            headers={
+                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+                "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
+            },
+        )
+        with urllib.request.urlopen(istek, timeout=20) as r:
+            yanit = json.loads(r.read().decode("utf-8"))
+        _SON_ISTEK = time.monotonic()
+    if not yanit or not yanit[0]:
+        raise RuntimeError("boş çeviri yanıtı")
+    return "".join(parca[0] for parca in yanit[0] if parca and parca[0])
+
+
+def _toplu_cevir(yazilar: list[str]) -> list[str]:
     """Satırları numaralayıp tek istekte çevirir (hız + bağlam)."""
     giden = "\n".join(f"[{i}] {t.replace(chr(10), ' / ')}" for i, t in enumerate(yazilar))
     gelen = {}
-    for s in (cevirmen.translate(giden) or "").split("\n"):
+    for s in (_gtx_cevir(giden) or "").split("\n"):
         m = re.match(r"\s*\[(\d+)\]\s*(.*)", s)
         if m:
             gelen[int(m[1])] = m[2].strip().replace(" / ", "\n")
-    return [gelen.get(i) or cevirmen.translate(t) or t for i, t in enumerate(yazilar)]
+    sonuc = []
+    for i, t in enumerate(yazilar):
+        if i in gelen and gelen[i]:
+            sonuc.append(gelen[i])
+        else:
+            sonuc.append(_gtx_cevir(t.replace("\n", " / ")).replace(" / ", "\n") or t)
+    return sonuc
 
 
-def cevir(en_vtt: Path, tr_vtt: Path):
-    """en.vtt -> tr.vtt makine çevirisi (pip install deep-translator)."""
-    from deep_translator import GoogleTranslator
-    cevirmen = GoogleTranslator(source="en", target="tr")
+def cevir(en_vtt: Path, tr_vtt: Path, sessiz: bool = False):
+    """en.vtt -> tr.vtt makine çevirisi (harici paket gerekmez)."""
     satirlar = temizle(oku(en_vtt.read_text(encoding="utf-8")))
     essiz = list(dict.fromkeys(t for _, _, t in satirlar))
     karsilik = {}
@@ -147,34 +208,34 @@ def cevir(en_vtt: Path, tr_vtt: Path):
         grup = essiz[i:i + 40]
         for deneme in range(4):
             try:
-                karsilik.update(zip(grup, _toplu_cevir(cevirmen, grup)))
+                karsilik.update(zip(grup, _toplu_cevir(grup)))
                 break
             except Exception as e:
                 if deneme == 3:
-                    raise RuntimeError(f"çeviri başarısız ({type(e).__name__})") from e
-                print(f"  tekrar deneniyor ({type(e).__name__})")
-                time.sleep(5 * (deneme + 1))
-        print(f"  🇹🇷 çeviri {min(i + 40, len(essiz))}/{len(essiz)}")
+                    raise RuntimeError(f"çeviri başarısız ({type(e).__name__}: {e})") from e
+                if not sessiz:
+                    print(f"  tekrar deneniyor ({type(e).__name__})")
+                time.sleep(3 * (deneme + 1))
+        if not sessiz:
+            print(f"  🇹🇷 çeviri {min(i + 40, len(essiz))}/{len(essiz)}")
     with tempfile.NamedTemporaryFile("w", delete=False, suffix=".vtt", encoding="utf-8") as f:
         f.write(yaz([[b, s, karsilik.get(t, t)] for b, s, t in satirlar]))
     shutil.move(f.name, tr_vtt)
 
 
-def hazirla(video: Path, klasor: Path, harici: list[str] | None = None, turkce: bool = True):
+def hazirla(video: Path, klasor: Path, harici: list[str] | None = None, turkce: bool = True, sessiz: bool = False):
     """Bir bölümün altyazılarını hazırlar:
-    1) --altyazi dil:dosya ile verilenler, 2) yoksa videodan İngilizce, 3) Türkçe yoksa çeviri.
+    1) --altyazi dil:dosya ile verilenler, 2) videodan gömülü TR/EN, 3) TR yoksa EN -> TR çeviri.
     """
     for h in harici or []:
         dil, yol = h.split(":", 1) if ":" in h else ("tr", h)
         ekle(Path(yol), klasor / f"{dil}.vtt")
-        print(f"📝 {dil}.vtt eklendi ({yol})")
-    if not (klasor / "en.vtt").exists():
-        cikar(video, klasor)
+        if not sessiz:
+            print(f"📝 {dil}.vtt eklendi ({yol})")
+    if not (klasor / "en.vtt").exists() or not (klasor / "tr.vtt").exists():
+        cikar(video, klasor, sessiz=sessiz)
     if turkce and not (klasor / "tr.vtt").exists() and (klasor / "en.vtt").exists():
-        if ceviri_var_mi():
-            try:
-                cevir(klasor / "en.vtt", klasor / "tr.vtt")
-            except RuntimeError as e:
-                print(f"⚠️  Türkçe altyazı yapılamadı: {e}. Sonra: python3 mes.py altyazi cevir <depo>")
-        else:
-            print("⚠️  Türkçe çeviri atlandı: pip install deep-translator")
+        try:
+            cevir(klasor / "en.vtt", klasor / "tr.vtt", sessiz=sessiz)
+        except RuntimeError as e:
+            print(f"⚠️  Türkçe altyazı yapılamadı: {e}. Sonra: python3 mes.py altyazi cevir <depo>")

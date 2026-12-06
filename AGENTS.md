@@ -58,12 +58,12 @@ Sitenin geri kalanı yalnızca bu iç biçimi bilir.
 | `assets/icons/` | `icon.svg`/`maskable.svg` kaynak; PNG/ICO/`og.jpg` bunlardan Playwright ile üretildi |
 | `manifest.webmanifest`, `404.html` | Uygulama olarak yükleme; 404 (yol `/mes-anime/` sabit, `/izle/...`'yi `#/izle/...`'ye yönlendirir) |
 | `data/depolar.txt` | `sahip/depo[@dal]`, `#` yorum. Sıra = ana sayfa sırası |
-| `mes.py` | Tek giriş noktası (argparse): `yeni`, `ekle`, `guncelle`, `klonla`, `altyazi`. Sadece iş akışı; işin kendisi `araclar/`'da |
+| `mes.py` | Tek giriş noktası (argparse): `sihirbaz`, `yeni`, `ekle`, `guncelle`, `klonla`, `altyazi`, `anahtar`. Sadece iş akışı; işin kendisi `araclar/`'da |
 | `araclar/ayar.py` | `KULLANICI` (GH_USER, varsayılan mesflit), `KOK`, `depo_yolu()`, `calistir()`, `gizli_anahtar()` (ortam değişkeni -> `~/.mes-anime-anahtar` -> yayındaki sitenin `SECRET_KEY`'i; `MES_SITE` ile adres değişir) |
-| `araclar/video.py` | `hls_yap()`: ffprobe ile ses seçimi (jpn öncelikli), ffmpeg ile 6 sn'lik AES-128 HLS |
-| `araclar/altyazi.py` | VTT `oku/yaz/temizle`, `cikar()` (metin altyazı, eng öncelikli; resimse .sup), `cevir()` (deep-translator, başarısızsa RuntimeError, sahte tr.vtt yazmaz), `hazirla()` |
-| `araclar/katalog.py` | `mes.anime`: `oku/yaz/guncelle`, `bolumler()`, `sonraki_bolum()` |
-| `araclar/depo.py` | `klonla()` (blob:none + sparse `!*.ts`, boş depoyu da açar), `gonder()` (add --sparse, commit, push, sparse reapply), `olustur()` (gh), `siteye_ekle()` |
+| `araclar/video.py` | `hls_yap()`: otomatik NVENC (`h264_nvenc`) / CPU (`libx264`) seçimi, ffprobe ile ses seçimi (jpn öncelikli), ffmpeg ile 6 sn'lik AES-128 HLS |
+| `araclar/altyazi.py` | VTT `oku/yaz/temizle`, `cikar()` (gömülü TR/EN metin altyazı, CC olmayanı tercih eder; resimse .sup), `cevir()` (standart kütüphane Google Translate gtx, başarısızsa RuntimeError, sahte tr.vtt yazmaz), `hazirla()` |
+| `araclar/katalog.py` | `mes.anime`: `oku/yaz/guncelle`, `bolumler()`, `sonraki_bolum()`, `anime_bilgisi_bul()` (AniList kapak/kategori), `kapak_indir()` |
+| `araclar/depo.py` | `klonla()` (blob:none + sparse `!*.ts`, boş depoyu da açar), `kimlik_hazirla()`, `resize_kur()` (`araclar/sablonlar/`), `gonder()` (hedef yollu add --sparse, commit, push, sparse reapply), `olustur()` (gh), `siteye_ekle()` |
 | `.github/workflows/deploy.yml` | `master`/`main` push -> `index.html 404.html manifest.webmanifest assets data`'yı `_site`'a kopyalar, anahtarı ve `__SURUM__`'u (commit sha) `index.html`'e, `?v=` sürümünü JS import'larına yazar -> Pages. Yeni kök dosya eklersen buradaki `cp` listesine ekle |
 | `scripts/pipeline.py`, `auto_fansub.yml` | ESKİ, kullanılmıyor (Doodstream, eski `animes.json`). Kullanıcı istemedikçe dokunma |
 
@@ -73,8 +73,8 @@ sadece komut ekle.
 
 ## Sık görevler
 
-- **Yeni anime:** `python3 mes.py yeni <depo> "Ad" --kategori X --kapak resim.jpg`
-- **Yeni bölüm(ler):** `python3 mes.py ekle <depo> <video|klasör> [--sezon N] [--bolum M]`
+- **Tek komut yeni anime:** `python3 mes.py yeni <depo> "Ad" --kaynak <klasör>` (kapak/kategori AniList'ten, 480p workflow dahil) veya adım adım `python3 mes.py sihirbaz`
+- **Yeni bölüm(ler):** `python3 mes.py ekle <depo> <video|klasör> [--sezon N] [--bolum M] [--devam]`
 - **Bölüm klasörleri depoda, liste eksik:** `python3 mes.py guncelle <depo>`
 - **Video deposunu klonlarken** `.ts` dosyalarını indirme (depo 8 GB+): `python3 mes.py klonla <depo>`
   veya `git clone --depth 1 --filter=blob:none --no-checkout` + `git sparse-checkout set --no-cone '/*' '!*.ts'`.

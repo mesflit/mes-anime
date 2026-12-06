@@ -1,12 +1,33 @@
 """Git işlemleri: video deposunu videolar olmadan klonlama, gönderme, yeni depo açma."""
+import json
 import shutil
 from pathlib import Path
 
 from .ayar import DEPOLAR_TXT, KOK, KULLANICI, calistir, cikti, depo_yolu, hata
 
+SABLONLAR = Path(__file__).resolve().parent / "sablonlar"
+
 
 def _git(depo: Path, *arg, sessiz=True):
     return calistir(["git", "-C", depo, *arg], sessiz=sessiz)
+
+
+def kimlik_hazirla(depo: Path):
+    """Depoda git user.name / user.email yoksa gh veya varsayılan kullanıcıyla ayarlar."""
+    if cikti(["git", "-C", depo, "config", "user.name"]) and cikti(["git", "-C", depo, "config", "user.email"]):
+        return
+    ad, eposta = KULLANICI, f"{KULLANICI}@users.noreply.github.com"
+    if shutil.which("gh"):
+        j = cikti(["gh", "api", "user"])
+        if j:
+            try:
+                u = json.loads(j)
+                ad = u.get("login") or ad
+                eposta = f"{u['id']}+{ad}@users.noreply.github.com" if u.get("id") else eposta
+            except json.JSONDecodeError:
+                pass
+    _git(depo, "config", "user.name", ad)
+    _git(depo, "config", "user.email", eposta)
 
 
 def var_mi(depo: str) -> bool:
@@ -28,11 +49,15 @@ def klonla(depo: str) -> Path:
         calistir(["git", "clone", "--filter=blob:none", "--no-checkout",
                   f"https://github.com/{KULLANICI}/{depo}.git", hedef])
     _git(hedef, "config", "advice.updateSparsePath", "false")
+    _git(hedef, "config", "core.compression", "0")
+    _git(hedef, "config", "pack.compression", "0")
+    _git(hedef, "config", "pack.window", "0")
     _git(hedef, "sparse-checkout", "set", "--no-cone", "/*", "!*.ts")
     if cikti(["git", "-C", hedef, "rev-parse", "--verify", "HEAD"]):
         _git(hedef, "checkout")
     else:
         _git(hedef, "symbolic-ref", "HEAD", "refs/heads/main")   # boş depo: ilk dal main olsun
+    kimlik_hazirla(hedef)
     print(f"📦 {hedef} hazır (videolar indirilmedi)")
     return hedef
 
@@ -53,14 +78,32 @@ def olustur(depo: str):
     calistir(["gh", "repo", "create", f"{KULLANICI}/{depo}", "--public"])
 
 
-def gonder(depo: Path, mesaj: str) -> bool:
+def resize_kur(depo: Path):
+    """480p kopya betiği ve GitHub Actions iş akışını depoya kopyalar (yoksa)."""
+    if not SABLONLAR.is_dir():
+        return
+    wf = depo / ".github" / "workflows"
+    wf.mkdir(parents=True, exist_ok=True)
+    for kaynak, hedef in [
+        (SABLONLAR / "resize.py", depo / "resize.py"),
+        (SABLONLAR / "resize.yml", wf / "resize.yml"),
+    ]:
+        if kaynak.is_file() and not hedef.exists():
+            shutil.copy2(kaynak, hedef)
+
+
+def gonder(depo: Path, mesaj: str, yollar: list[str] | None = None) -> bool:
     """Değişiklikleri commit + push eder, yüklenen videoları diskten siler."""
-    _git(depo, "add", "--sparse", "-A")
-    if not cikti(["git", "-C", depo, "status", "--porcelain"]):
+    kimlik_hazirla(depo)
+    if yollar:
+        _git(depo, "add", "--sparse", "--", *yollar)
+    else:
+        _git(depo, "add", "--sparse", "-A")
+    if not cikti(["git", "-C", depo, "diff", "--cached", "--name-only"]):
         print("ℹ️  Gönderilecek değişiklik yok.")
         return False
     _git(depo, "commit", "-q", "-m", mesaj)
-    print(f"⬆️  {depo.name}: gönderiliyor...")
+    print(f"⬆️  {depo.name}: gönderiliyor ({mesaj})...")
     _git(depo, "push", "-q", "-u", "origin", "HEAD", sessiz=False)
     _git(depo, "sparse-checkout", "reapply")                     # .ts dosyalarını diskten sil
     print(f"✅ {depo.name}: gönderildi ({mesaj})")
@@ -83,6 +126,7 @@ def siteye_ekle(depo: str, gonder_mi: bool = True):
     DEPOLAR_TXT.write_text(mevcut.rstrip("\n") + f"\n{KULLANICI}/{depo}\n", encoding="utf-8")
     print(f"➕ data/depolar.txt: {KULLANICI}/{depo}")
     if gonder_mi:
+        kimlik_hazirla(KOK)
         _git(KOK, "add", DEPOLAR_TXT)
         _git(KOK, "commit", "-q", "-m", f"feat: {depo} siteye eklendi")
         _git(KOK, "push", "-q", "origin", "HEAD", sessiz=False)
