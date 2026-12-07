@@ -4,3 +4,4 @@
 # Çoklu depo birleştirme: kullanici/bleach-s1 + kullanici/bleach-s2  (veya: bleach = kullanici/a + kullanici/b)
 mesflit/opm
 mesflit/deathnote
+mesflit/mha-s1
