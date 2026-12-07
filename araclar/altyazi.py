@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 from .ayar import calistir
+from . import pgs
 from .video import akislar
 
 RESIM_KODEKLERI = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"}
@@ -106,11 +107,27 @@ def _akis_sec(metin: list, diller: tuple[str, ...]) -> int | None:
     return (normal or adaylar)[0][0]
 
 
+def _pgs_cikar(video: Path, akis_no: int, hedef: Path, tess_dil: str, sessiz: bool) -> bool:
+    """Tek bir PGS akışını geçici .sup olarak çıkarır ve OCR ile hedef .vtt'ye yazar."""
+    if not pgs.ocr_var_mi(tess_dil):
+        return False
+    with tempfile.TemporaryDirectory() as tmp:
+        sup = Path(tmp) / "sub.sup"
+        calistir(["ffmpeg", "-v", "error", "-y", "-i", video, "-map", f"0:s:{akis_no}", "-c", "copy", sup], sessiz=True)
+        satirlar = temizle(pgs.sup_ocr(sup, dil=tess_dil))
+    if not satirlar:
+        return False
+    hedef.write_text(yaz(satirlar), encoding="utf-8")
+    if not sessiz:
+        print(f"📝 {hedef.name} (PGS OCR): {len(satirlar)} satır")
+    return True
+
+
 def cikar(video: Path, klasor: Path, sessiz: bool = False) -> str | None:
-    """Videodaki metin altyazıları (Türkçe varsa tr.vtt, İngilizce varsa en.vtt) çıkarır.
+    """Videodaki altyazıları (metin veya PGS OCR ile tr.vtt / en.vtt) çıkarır.
 
     Döndürür: çıkarılan öncelikli dil ("tr" veya "en") veya None.
-    Resim altyazıyı .sup olarak videonun yanına kaydeder.
+    Resim altyazı OCR edilemezse .sup olarak videonun yanına kaydeder.
     """
     liste = akislar(video, "s")
     if not liste:
@@ -119,10 +136,28 @@ def cikar(video: Path, klasor: Path, sessiz: bool = False) -> str | None:
         return None
     metin = [(i, s) for i, s in enumerate(liste) if s.get("codec_name") not in RESIM_KODEKLERI]
     if not metin:
+        pgs_liste = [(i, s) for i, s in enumerate(liste) if s.get("codec_name") == "hdmv_pgs_subtitle"]
+        cikan = []
+        secilen_idx = 0
+        if pgs_liste:
+            tr_i = _akis_sec(pgs_liste, ("tur", "tr"))
+            en_i = _akis_sec(pgs_liste, ("eng", "en"))
+            if tr_i is None and en_i is None:
+                normal = [x for x in pgs_liste if not re.search(r"\b(cc|sdh|signs|songs)\b", x[1].get("tags", {}).get("title", ""), re.I)]
+                en_i = (normal or pgs_liste)[0][0]
+            secilen_idx = tr_i if tr_i is not None else (en_i if en_i is not None else pgs_liste[0][0])
+            if tr_i is not None and not (klasor / "tr.vtt").exists():
+                if _pgs_cikar(video, tr_i, klasor / "tr.vtt", "tur", sessiz):
+                    cikan.append("tr")
+            if en_i is not None and not (klasor / "en.vtt").exists():
+                if _pgs_cikar(video, en_i, klasor / "en.vtt", "eng", sessiz):
+                    cikan.append("en")
+            if cikan:
+                return cikan[0]
         sup = video.with_suffix(".sup")
-        calistir(["ffmpeg", "-v", "error", "-y", "-i", video, "-map", "0:s:0", "-c", "copy", sup], sessiz=True)
-        print(f"⚠️  Altyazı resim formatında, metne çevrilemez. OCR için kaydedildi: {sup}")
-        print("    .srt bulursan: --altyazi tr:dosya.srt")
+        calistir(["ffmpeg", "-v", "error", "-y", "-i", video, "-map", f"0:s:{secilen_idx}", "-c", "copy", sup], sessiz=True)
+        print(f"⚠️  Altyazı resim formatında, metne çevrilemedi. OCR için kaydedildi: {sup}")
+        print("    Otomatik OCR için tesseract + tesseract-data-eng kur, ya da .srt ile: --altyazi tr:dosya.srt")
         return None
 
     cikan = []
