@@ -1,14 +1,19 @@
 name: Şifreli Siteyi Yayınla
 
+# Push'ta ve her gece 00:05'te (Türkiye) yayınlar. Gece yayını sayfadaki kilidi yeni günün
+# şifresine çevirir; dünkü şifre bu yayından sonra çalışmaz. Bkz. araclar/kilit.py
 on:
   push:
     branches: ["main", "master"]
+  schedule:
+    - cron: "5 21 * * *"          # 21:05 UTC = 00:05 Türkiye
   workflow_dispatch:
 
 permissions:
   contents: read
   pages: write
   id-token: write
+  actions: write                  # zamanlanmış işin 60 gün sonra kapanmaması için (aşağıda)
 
 concurrency:
   group: "pages"
@@ -19,19 +24,44 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/configure-pages@v5
-      - name: Secret Key Enjekte Et
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Şifreleme kütüphanesini kur
+        run: python -m pip install --quiet "cryptography==44.0.1"
+
+      - name: Siteyi hazırla ve günün kilidini yaz
         env:
           VIDEO_SECRET_KEY: ${{ secrets.VIDEO_SECRET_KEY }}
+          SITE_SIFRE_ANAHTARI: ${{ secrets.SITE_SIFRE_ANAHTARI }}
         run: |
           mkdir -p _site
           cp -r index.html 404.html manifest.webmanifest assets data _site/
           [ -d videos ] && cp -r videos _site/ || true
-          sed -i "s|__VIDEO_SECRET_KEY__|${VIDEO_SECRET_KEY}|g" _site/index.html
+          # Secret eksikse burada durur: korumasız site yayınlanmaz
+          python -m araclar.kilit yayin _site/index.html
           # Sürüm damgası: yeni yayında telefonlar eski CSS/JS'yi önbellekten getirmesin
           SURUM="${GITHUB_SHA::8}"
           sed -i "s|__SURUM__|${SURUM}|g" _site/index.html
           sed -i -E "s#(from \"\./[a-z]+\.js)\"#\1?v=${SURUM}\"#g" _site/assets/js/*.js
+
+      - name: Sızıntı kontrolü (gizli değerler yayına girmemeli)
+        env:
+          VIDEO_SECRET_KEY: ${{ secrets.VIDEO_SECRET_KEY }}
+          SITE_SIFRE_ANAHTARI: ${{ secrets.SITE_SIFRE_ANAHTARI }}
+        run: |
+          for deger in "$VIDEO_SECRET_KEY" "$SITE_SIFRE_ANAHTARI"; do
+            if grep -rqF -- "$deger" _site; then
+              echo "::error::Gizli bir değer yayın dosyalarında bulundu. Yayın durduruldu."; exit 1
+            fi
+          done
+          if grep -rqE "__SITE_KILIDI__|__VIDEO_SECRET_KEY__|const SECRET_KEY" _site/index.html; then
+            echo "::error::index.html'de eski anahtar satırı veya doldurulmamış yer tutucu var."; exit 1
+          fi
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: "_site"
@@ -45,3 +75,15 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # GitHub, 60 gün commit olmayan depoda zamanlanmış işleri kapatır; o zaman site eski günün
+  # kilidinde kalır ve açılmaz. İşi her çalışmada yeniden "etkin" yapmak sayacı sıfırlar.
+  canli-tut:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    needs: deploy
+    continue-on-error: true
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/deploy.yml/enable"
