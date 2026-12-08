@@ -141,7 +141,7 @@ def k_yeni(a):
 
 
 def k_ekle(a):
-    gizli_anahtar()                                   # anahtar yoksa en başta dur
+    ayar.kodlama_anahtari()                           # anahtar yoksa ya da eskiyse en başta dur
     videolar = videolari_bul(Path(a.kaynak))
     if not videolar:
         hata(f"{a.kaynak} içinde video yok")
@@ -346,7 +346,7 @@ def k_kilit_kur(a):
           "yöneticisinde sakla. İkisi de kaybolursa yeni bölüm eklenemez.")
 
 
-YENI_ANAHTAR_DOSYASI = Path.home() / ".mes-anime-anahtar-yeni"
+YENI_ANAHTAR_DOSYASI = ayar.YENI_ANAHTAR_DOSYASI
 
 
 def k_anahtar_yenile(a):

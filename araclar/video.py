@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .ayar import calistir, cikti, gizli_anahtar
+from .ayar import calistir, cikti, kodlama_anahtari
 
 PARCA_SURESI = 6  # saniye
 NVENC_HIZ = {
@@ -86,7 +86,7 @@ def hls_yap(girdi: Path, cikis: Path, hiz: str = "veryfast", kodlayici: str = "o
     with tempfile.TemporaryDirectory() as tmp:
         anahtar = Path(tmp) / "enc.key"
         bilgi = Path(tmp) / "keyinfo.txt"
-        anahtar.write_bytes(aes_anahtari(gizli_anahtar()))
+        anahtar.write_bytes(aes_anahtari(kodlama_anahtari()))
         bilgi.write_text(f"enc.key\n{anahtar}\n")  # oynatma listesine "enc.key" yazılır, dosya depoya girmez
         calistir([
             "ffmpeg", *log_ayar, "-y", "-i", girdi,
