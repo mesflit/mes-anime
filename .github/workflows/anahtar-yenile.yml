@@ -1,0 +1,120 @@
+name: Video Anahtarını Yenile
+
+# Bütün bölümleri yeni anahtarla yeniden şifreler ve video depolarının git geçmişini sıfırlar.
+# Elle başlatılmaz: telefonda "python3 mes.py anahtar-yenile" secret'ları hazırlayıp bunu başlatır.
+# Bkz. araclar/yenile.py
+#   hazirla: her depo ayrı; ana dala dokunmaz, yeni geçmişi geçici "anahtar-yenileme" dalına koyar.
+#   bitir:   hepsi hazırsa ana dalları çevirir, secret'ları yeniler, siteyi yayınlar.
+# Bir depo bile hazırlanamazsa bitir çalışmaz ve hiçbir şey değişmez.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: anahtar-yenile
+  cancel-in-progress: false
+
+jobs:
+  liste:
+    runs-on: ubuntu-latest
+    outputs:
+      depolar: ${{ steps.l.outputs.depolar }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: l
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          import json, re
+          depolar = []
+          for satir in open("data/depolar.txt", encoding="utf-8"):
+              for sahip, ad in re.findall(r"([\w.-]+)/([\w.-]+)", satir.split("#", 1)[0]):
+                  if f"{sahip}/{ad}" not in depolar:
+                      depolar.append(f"{sahip}/{ad}")
+          print("depolar=" + json.dumps(depolar))
+          EOF
+
+  hazirla:
+    needs: liste
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: true
+      max-parallel: 2
+      matrix:
+        depo: ${{ fromJSON(needs.liste.outputs.depolar) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Disk aç (video depoları büyük)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet "cryptography==44.0.1"
+      - name: Yeniden şifrele ve geçici dala gönder
+        env:
+          ESKI_ANAHTAR: ${{ secrets.VIDEO_SECRET_KEY }}
+          YENI_ANAHTAR: ${{ secrets.VIDEO_SECRET_KEY_YENI }}
+          GH_TOKEN: ${{ secrets.YENILEME_TOKEN }}
+          IS_KLASORU: ${{ runner.temp }}/yenile
+        run: |
+          if [ -z "$GH_TOKEN" ] || [ -z "$YENI_ANAHTAR" ]; then
+            echo "::error::Secret'lar hazır değil. Telefonda: python3 mes.py anahtar-yenile"; exit 1
+          fi
+          gh auth setup-git
+          git config --global user.name mes-anime
+          git config --global user.email mes-anime@users.noreply.github.com
+          mkdir -p "$IS_KLASORU"
+          python -m araclar.yenile hazirla "${{ matrix.depo }}"
+          echo "SONUC=$(ls "$IS_KLASORU"/*.json)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sonuc-${{ strategy.job-index }}
+          path: ${{ env.SONUC }}
+          retention-days: 3
+
+  bitir:
+    needs: hazirla
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet "cryptography==44.0.1"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sonuc-*
+          path: sonuclar
+          merge-multiple: true
+      - name: Ana dalları çevir, secret'ları yenile, siteyi yayınla
+        env:
+          YENI_ANAHTAR: ${{ secrets.VIDEO_SECRET_KEY_YENI }}
+          ESKI_ANAHTAR: ${{ secrets.VIDEO_SECRET_KEY }}
+          GH_TOKEN: ${{ secrets.YENILEME_TOKEN }}
+          SITE_DEPOSU: ${{ github.repository }}
+        run: python -m araclar.yenile bitir sonuclar/*.json
+
+  temizle:
+    # Ne olursa olsun geniş yetkili token'ı sil (başarısızsa telefondan tekrar başlatılır)
+    needs: [hazirla, bitir]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.YENILEME_TOKEN }}
+        run: |
+          [ -z "$GH_TOKEN" ] && exit 0
+          gh secret delete YENILEME_TOKEN -R "${{ github.repository }}" || true
+          if [ "${{ needs.bitir.result }}" = "success" ]; then
+            gh secret delete VIDEO_SECRET_KEY_YENI -R "${{ github.repository }}" || true
+          fi

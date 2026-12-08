@@ -146,6 +146,22 @@ Site açılınca şifre sorar. Şifre **her gün 00:00'da (Türkiye) değişir**
   anahtarı artık siteden okuyamaz) ve siteyi yayınlar.
 - Ana anahtar ele geçtiyse: `python3 mes.py kilit-kur --yeni`. Eski şifrelerin hepsi geçersiz olur.
 
+## Video anahtarını yenileme
+
+Video anahtarı (`VIDEO_SECRET_KEY`) ele geçtiyse:
+
+    python3 mes.py anahtar-yenile            # yeni anahtar üretir, GitHub'da işi başlatır
+    python3 mes.py anahtar-yenile --bitti    # iş yeşil bitince: yeni anahtarı bu cihaza kaydeder
+
+İş GitHub Actions'ta ("Video Anahtarını Yenile") çalışır, telefonda değil. Her parça eski anahtarla
+çözülüp yeni anahtarla aynı IV ile şifrelenir (yeniden kodlama yok, oynatma listeleri aynı kalır) ve
+iki kez doğrulanır. Sonra **her video deposunun git geçmişi sıfırlanır** (eski anahtarla şifreli
+parçalar geçmişte kalmasın diye; geri alınamaz). Önce bütün depolar geçici `anahtar-yenileme` dalına
+hazırlanır; biri bile başarısız olursa hiçbir ana dal değişmez. Hepsi hazırsa ana dallar çevrilir,
+secret'lar yenilenir ve site yeniden yayınlanır. İş bitene kadar yeni bölüm ekleme. Bitince diğer
+cihazlarda `python3 mes.py anahtar` ve video klasörlerini yeniden klonla. İş için geçici olarak
+`gh auth token` secret olarak verilir; iş bitince (başarısız olsa da) silinir.
+
 Nasıl çalışır: site statik olduğu için şifreyi kontrol eden bir sunucu yok. Bu yüzden video anahtarı
 sayfaya açık yazılmaz; günün şifresiyle kilitlenip yazılır (PBKDF2-SHA256 600.000 tur + AES-256-GCM,
 `araclar/kilit.py`). Şifreyi bilmeyen anahtarı çözemez, dolayısıyla videoları da çözemez. Şifre
