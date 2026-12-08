@@ -62,8 +62,9 @@ Sitenin geri kalanı yalnızca bu iç biçimi bilir.
 | `assets/icons/` | `icon.svg`/`maskable.svg` kaynak; PNG/ICO/`og.jpg` bunlardan Playwright ile üretildi |
 | `manifest.webmanifest`, `404.html` | Uygulama olarak yükleme; 404 (yol `/mes-anime/` sabit, `/izle/...`'yi `#/izle/...`'ye yönlendirir) |
 | `data/depolar.txt` | `sahip/depo[@dal]`, `#` yorum. Sıra = ana sayfa sırası |
-| `mes.py` | Tek giriş noktası (argparse): `sihirbaz`, `yeni`, `ekle`, `guncelle`, `klonla`, `altyazi`, `anahtar`, `sifre`, `kilit-kur`. Sadece iş akışı; işin kendisi `araclar/`'da |
+| `mes.py` | Tek giriş noktası (argparse): `sihirbaz`, `yeni`, `ekle`, `guncelle`, `klonla`, `altyazi`, `anahtar`, `sifre`, `kilit-kur`, `anahtar-yenile`. Sadece iş akışı; işin kendisi `araclar/`'da |
 | `araclar/ayar.py` | `KULLANICI` (GH_USER, varsayılan mesflit), `KOK`, `depo_yolu()`, `calistir()`, `gizli_anahtar()` (ortam değişkeni -> `~/.mes-anime-anahtar` -> yayındaki sitenin kilidi, `~/.mes-anime-sifre` ana anahtarıyla açılır; `MES_SITE` ile adres değişir) |
+| `araclar/yenile.py`, `anahtar-yenile.yml` | Video anahtarını yenileme: parçaları yeniden şifreler (aynı IV), video depolarının geçmişini sıfırlar. `hazirla` ana dala dokunmaz; `bitir` hepsi hazırsa dalları çevirir. `mes.py anahtar-yenile [--bitti]` başlatır |
 | `araclar/kilit.py` | Günlük şifre: `gunluk_sifre()`, `kilitle()`, `coz()`, `yayin()` (deploy.yml çağırır) |
 | `araclar/video.py` | `hls_yap()`: otomatik NVENC (`h264_nvenc`) / CPU (`libx264`) seçimi, ffprobe ile ses seçimi (jpn öncelikli), ffmpeg ile 6 sn'lik AES-128 HLS |
 | `araclar/altyazi.py` | VTT `oku/yaz/temizle`, `cikar()` (gömülü TR/EN metin altyazı, CC olmayanı tercih eder; resimse .sup), `cevir()` (standart kütüphane Google Translate gtx, başarısızsa RuntimeError, sahte tr.vtt yazmaz), `hazirla()` |

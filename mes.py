@@ -19,6 +19,7 @@
     python3 mes.py sifre                 # sitenin bugünkü şifresi (her gün 00:00'da değişir)
     python3 mes.py kilit-kur             # günlük şifreyi ilk kez kur (bir kez)
     python3 mes.py anahtar               # video anahtarını siteden alıp bu cihaza kaydet
+    python3 mes.py anahtar-yenile        # video anahtarını yenile, tüm bölümleri yeniden şifrele
     python3 mes.py guncelle opm          # klasörlere bakıp mes.anime'yi yenile ve gönder
     python3 mes.py klonla opm            # depoyu videolar olmadan ../opm'a indir
     python3 mes.py altyazi temizle opm   # tüm .vtt'leri temizle
@@ -345,6 +346,64 @@ def k_kilit_kur(a):
           "yöneticisinde sakla. İkisi de kaybolursa yeni bölüm eklenemez.")
 
 
+YENI_ANAHTAR_DOSYASI = Path.home() / ".mes-anime-anahtar-yeni"
+
+
+def k_anahtar_yenile(a):
+    """Yeni video anahtarı üretir ve GitHub'daki yenileme iş akışını başlatır (araclar/yenile.py)."""
+    site_deposu = f"{ayar.KULLANICI}/mes-anime"
+    if a.bitti:
+        if not YENI_ANAHTAR_DOSYASI.exists():
+            hata(f"{YENI_ANAHTAR_DOSYASI} yok; yenileme başlatılmamış.")
+        yeni = YENI_ANAHTAR_DOSYASI.read_text(encoding="utf-8").strip()
+        sitedeki = ayar.anahtari_siteden_al()
+        if sitedeki != yeni:
+            hata("Site henüz yeni anahtarla yayınlanmamış. İş akışı bitti mi? Birkaç dakika sonra tekrar dene:\n"
+                 f"   https://github.com/{site_deposu}/actions/workflows/anahtar-yenile.yml")
+        eski_yedek = ayar.ANAHTAR_DOSYASI.with_name(".mes-anime-anahtar-eski")
+        if ayar.ANAHTAR_DOSYASI.exists():
+            ayar.gizli_dosya_yaz(eski_yedek, ayar.ANAHTAR_DOSYASI.read_text(encoding="utf-8").strip())
+        ayar.anahtari_kaydet(yeni)
+        YENI_ANAHTAR_DOSYASI.unlink()
+        print(f"✅ Yeni anahtar bu cihaza kaydedildi: {ayar.ANAHTAR_DOSYASI}")
+        print(f"   Eski anahtarın yedeği: {eski_yedek} (her şey çalışınca silebilirsin)")
+        print("   Diğer cihazlarında: python3 mes.py anahtar")
+        print("   Video depolarının geçmişi değişti: o cihazlardaki eski video klasörlerini silip yeniden klonla")
+        print("   (python3 mes.py klonla <depo>).")
+        return
+
+    if not shutil.which("gh"):
+        hata("gh (GitHub CLI) gerekli. Termux: pkg install gh && gh auth login")
+    eski = gizli_anahtar()
+    print("⚠️  Bu işlem:")
+    print("   • bütün bölümleri yeni anahtarla yeniden şifreler (GitHub Actions'ta, telefonda değil),")
+    print("   • video depolarının git geçmişini SIFIRLAR (geri alınamaz),")
+    print("   • bitene kadar yeni bölüm EKLEME; bitişte site birkaç dakika oynatmayabilir.")
+    if input("Devam etmek için EVET yaz: ").strip() != "EVET":
+        hata("Vazgeçildi.")
+    if YENI_ANAHTAR_DOSYASI.exists():
+        yeni = YENI_ANAHTAR_DOSYASI.read_text(encoding="utf-8").strip()
+        print(f"🔑 Daha önce üretilen yeni anahtar kullanılıyor ({YENI_ANAHTAR_DOSYASI}).")
+    else:
+        import secrets as _secrets
+        yeni = _secrets.token_hex(32)
+        ayar.gizli_dosya_yaz(YENI_ANAHTAR_DOSYASI, yeni)       # önce diske: kaybolmasın
+        print(f"🔑 Yeni anahtar üretildi ve kaydedildi: {YENI_ANAHTAR_DOSYASI}")
+    if yeni == eski:
+        hata("Yeni anahtar eskisiyle aynı olamaz.")
+    token = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True).stdout.strip()
+    if not token:
+        hata("gh oturumu yok: gh auth login")
+    _secret_yaz(site_deposu, "VIDEO_SECRET_KEY_YENI", yeni)
+    _secret_yaz(site_deposu, "YENILEME_TOKEN", token)          # iş akışı bitince kendini siler
+    r = subprocess.run(["gh", "workflow", "run", "anahtar-yenile.yml", "-R", site_deposu]).returncode
+    if r != 0:
+        hata(f"İş akışı başlatılamadı: gh workflow run anahtar-yenile.yml -R {site_deposu}")
+    print("🚀 Başladı. İlerleme: "
+          f"https://github.com/{site_deposu}/actions/workflows/anahtar-yenile.yml")
+    print("   Bitince (yeşil tik): python3 mes.py anahtar-yenile --bitti")
+
+
 def k_altyazi(a):
     yol = depo.hazirla(a.depo)
     klasorler = sorted(p.parent for p in yol.glob("s*/ep*/index.m3u8"))
@@ -419,6 +478,9 @@ def main():
 
     k = komut("kilit-kur", k_kilit_kur, "günlük şifreyi kur: ana anahtarı üret, GitHub secret'larını yaz, siteyi yayınla")
     k.add_argument("--yeni", action="store_true", help="yeni ana anahtar üret (eski şifreler geçersiz olur)")
+
+    k = komut("anahtar-yenile", k_anahtar_yenile, "video anahtarını yenile, bölümleri yeniden şifrele, video depolarının geçmişini sıfırla")
+    k.add_argument("--bitti", action="store_true", help="iş akışı bitince: yeni anahtarı bu cihaza kaydet")
 
     k = komut("anahtar", k_anahtar, "video anahtarını siteden alıp bu cihaza kaydet / kontrol et")
     k.add_argument("--goster", action="store_true", help="anahtarı ekrana yaz (not almak için)")
