@@ -278,8 +278,11 @@ def _gh(*arg, girdi=None) -> str:
 
 def _yayindaki_ornek(depo: str, sha: str, yeni: bytes):
     """Gönderilen commit'ten rastgele birkaç parçayı GitHub'dan indirip yeni anahtarla çözer."""
-    agac = json.loads(_gh("api", f"repos/{depo}/git/trees/{sha}?recursive=1"))
-    listeler = [t["path"] for t in agac["tree"] if t["path"].endswith("index.m3u8")]
+    # Bölüm yolları mes.anime'den (büyük depoda ağaç API'si çok büyük/yarım dönüyor)
+    katalog = urllib.request.urlopen(f"https://raw.githubusercontent.com/{depo}/{sha}/mes.anime", timeout=60).read()
+    listeler = [f"{p}/index.m3u8" for p in re.findall(r'"path"\s*:\s*"(s\d+/ep\d+)"', katalog.decode("utf-8"))]
+    if not listeler:
+        hata(f"{depo}: mes.anime'de bölüm bulunamadı; örnek kontrolü yapılamadı.")
     for liste in random.sample(listeler, min(3, len(listeler))):
         icerik = urllib.request.urlopen(f"https://raw.githubusercontent.com/{depo}/{sha}/{liste}", timeout=60).read()
         tmp = Path("/tmp/_liste.m3u8")
@@ -301,6 +304,9 @@ def bitir(sonuc_dosyalari: list[Path], site_deposu: str):
     # 1) Her şey yerinde mi? (araya yeni bölüm push'u girdiyse dur: o bölüm kaybolurdu)
     for s in sonuclar:
         simdiki = json.loads(_gh("api", f"repos/{s['depo']}/git/ref/heads/{s['dal']}"))["object"]["sha"]
+        s["tamam"] = simdiki == s["yeni_sha"]          # önceki bitir denemesinde çevrilmiş
+        if s["tamam"]:
+            continue
         if simdiki != s["eski_sha"]:
             hata(f"{s['depo']}: {s['dal']} başlangıçtan beri değişmiş. Hiçbir şey değişmedi; işi yeniden başlat.")
         gecici = json.loads(_gh("api", f"repos/{s['depo']}/git/ref/heads/{GECICI_DAL}"))["object"]["sha"]
@@ -309,6 +315,9 @@ def bitir(sonuc_dosyalari: list[Path], site_deposu: str):
         _yayindaki_ornek(s["depo"], s["yeni_sha"], yeni)
     # 2) Ana dalları yeni geçmişe çek (veri zaten GitHub'da; bu adım saniyeler sürer)
     for s in sonuclar:
+        if s["tamam"]:
+            print(f"ℹ️  {s['depo']}: {s['dal']} zaten yeni geçmişte")
+            continue
         _gh("api", "-X", "PATCH", f"repos/{s['depo']}/git/refs/heads/{s['dal']}",
             "-f", f"sha={s['yeni_sha']}", "-F", "force=true")
         print(f"🔀 {s['depo']}: {s['dal']} yeni geçmişe çekildi")
@@ -317,8 +326,9 @@ def bitir(sonuc_dosyalari: list[Path], site_deposu: str):
         _gh("secret", "set", "VIDEO_SECRET_KEY", "-R", d, girdi=yeni_gizli)
         print(f"🔑 {d}: VIDEO_SECRET_KEY yenilendi")
     # 4) Geçici dalları sil, siteyi yeni anahtarla yayınla
-    for s in sonuclar:
-        _gh("api", "-X", "DELETE", f"repos/{s['depo']}/git/refs/heads/{GECICI_DAL}")
+    for s in sonuclar:       # önceki denemede silinmiş olabilir: hata sayma
+        subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{s['depo']}/git/refs/heads/{GECICI_DAL}"],
+                       capture_output=True)
     _gh("workflow", "run", "deploy.yml", "-R", site_deposu)
     print("🚀 Site yeni anahtarla yayınlanıyor. Telefonda: python3 mes.py anahtar-yenile --bitti")
 

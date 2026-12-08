@@ -374,6 +374,25 @@ def k_anahtar_yenile(a):
 
     if not shutil.which("gh"):
         hata("gh (GitHub CLI) gerekli. Termux: pkg install gh && gh auth login")
+    if a.sadece_bitir:
+        if not YENI_ANAHTAR_DOSYASI.exists():
+            hata(f"{YENI_ANAHTAR_DOSYASI} yok; önce python3 mes.py anahtar-yenile")
+        calisma = subprocess.run(
+            ["gh", "run", "list", "-R", site_deposu, "--workflow", "anahtar-yenile.yml", "-L", "1",
+             "--json", "databaseId", "-q", ".[0].databaseId"], capture_output=True, text=True).stdout.strip()
+        if not calisma:
+            hata("Önceki çalışma bulunamadı.")
+        token = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True).stdout.strip()
+        _secret_yaz(site_deposu, "VIDEO_SECRET_KEY_YENI", YENI_ANAHTAR_DOSYASI.read_text(encoding="utf-8").strip())
+        _secret_yaz(site_deposu, "YENILEME_TOKEN", token)
+        r = subprocess.run(["gh", "workflow", "run", "anahtar-yenile.yml", "-R", site_deposu,
+                            "-f", f"onceki_calisma={calisma}"]).returncode
+        if r != 0:
+            hata("İş akışı başlatılamadı.")
+        print(f"🚀 Sadece bitir adımı başladı (hazırlanmış çalışma: {calisma}). Birkaç dakika sürer.")
+        print(f"   https://github.com/{site_deposu}/actions/workflows/anahtar-yenile.yml")
+        print("   Bitince: python3 mes.py anahtar-yenile --bitti")
+        return
     eski = gizli_anahtar()
     print("⚠️  Bu işlem:")
     print("   • bütün bölümleri yeni anahtarla yeniden şifreler (GitHub Actions'ta, telefonda değil),")
@@ -481,6 +500,8 @@ def main():
 
     k = komut("anahtar-yenile", k_anahtar_yenile, "video anahtarını yenile, bölümleri yeniden şifrele, video depolarının geçmişini sıfırla")
     k.add_argument("--bitti", action="store_true", help="iş akışı bitince: yeni anahtarı bu cihaza kaydet")
+    k.add_argument("--sadece-bitir", action="store_true",
+                   help="hazırlık bitti ama son adım hata verdiyse: sadece son adımı yeniden çalıştır")
 
     k = komut("anahtar", k_anahtar, "video anahtarını siteden alıp bu cihaza kaydet / kontrol et")
     k.add_argument("--goster", action="store_true", help="anahtarı ekrana yaz (not almak için)")

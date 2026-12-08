@@ -8,9 +8,15 @@ name: Video Anahtarını Yenile
 # Bir depo bile hazırlanamazsa bitir çalışmaz ve hiçbir şey değişmez.
 on:
   workflow_dispatch:
+    inputs:
+      onceki_calisma:
+        description: "Sadece bitir: hazırla aşaması başarılı olmuş önceki çalışmanın kimliği (mes.py --sadece-bitir doldurur)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
+  actions: read                   # önceki çalışmanın sonuçlarını (artifact) indirmek için
 
 concurrency:
   group: anahtar-yenile
@@ -18,6 +24,7 @@ concurrency:
 
 jobs:
   liste:
+    if: inputs.onceki_calisma == ''
     runs-on: ubuntu-latest
     outputs:
       depolar: ${{ steps.l.outputs.depolar }}
@@ -82,6 +89,8 @@ jobs:
 
   bitir:
     needs: hazirla
+    # Normalde hazirla başarılıysa; --sadece-bitir ile hazirla atlanır ve önceki çalışmanın sonuçları kullanılır
+    if: always() && (needs.hazirla.result == 'success' || (needs.hazirla.result == 'skipped' && inputs.onceki_calisma != ''))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -96,6 +105,8 @@ jobs:
           pattern: sonuc-*
           path: sonuclar
           merge-multiple: true
+          run-id: ${{ inputs.onceki_calisma || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Ana dalları çevir, secret'ları yenile, siteyi yayınla
         env:
           YENI_ANAHTAR: ${{ secrets.VIDEO_SECRET_KEY_YENI }}
@@ -103,6 +114,14 @@ jobs:
           GH_TOKEN: ${{ secrets.YENILEME_TOKEN }}
           SITE_DEPOSU: ${{ github.repository }}
         run: python -m araclar.yenile bitir sonuclar/*.json
+      - name: Sonuçları bu çalışmaya da ekle (bitir tekrar denenebilsin)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonuc-bitir
+          path: sonuclar/*.json
+          retention-days: 3
+          overwrite: true
 
   temizle:
     # Ne olursa olsun geniş yetkili token'ı sil (başarısızsa telefondan tekrar başlatılır)
