@@ -84,8 +84,19 @@ def _sifrele(duz: bytes, anahtar: bytes, iv: bytes) -> bytes:
     return e.update(duz + bytes([dolgu]) * dolgu) + e.finalize()
 
 
-def oynatma_listesi(m3u8: Path) -> list[tuple[Path, bytes]]:
-    """(parça yolu, IV) listesi. IV yoksa HLS kuralı: sıra numarası (EXT-X-MEDIA-SEQUENCE + n)."""
+SIFRESIZ_IV = bytes(16)
+ANAHTAR_SATIRI = '#EXT-X-KEY:METHOD=AES-128,URI="enc.key",IV=0x' + "00" * 16
+
+
+def oynatma_listesi(m3u8: Path) -> list[tuple[Path, bytes | None]]:
+    """(parça yolu, IV) listesi. IV yoksa HLS kuralı: sıra numarası (EXT-X-MEDIA-SEQUENCE + n).
+
+    Hiç #EXT-X-KEY satırı olmayan (tamamen şifresiz) listede IV None döner. Karışık liste desteklenmez.
+    """
+    metin = m3u8.read_text(encoding="utf-8")
+    if "#EXT-X-KEY" not in metin:
+        return [(m3u8.parent / s.strip(), None) for s in metin.splitlines()
+                if s.strip() and not s.startswith("#") and _parca_adi_gecerli(m3u8, s.strip())]
     parcalar, iv, sira, sifreli = [], None, 0, False
     for satir in m3u8.read_text(encoding="utf-8").splitlines():
         satir = satir.strip()
@@ -100,21 +111,47 @@ def oynatma_listesi(m3u8: Path) -> list[tuple[Path, bytes]]:
             iv = bytes.fromhex(m[1].rjust(32, "0")) if m else None
         elif satir and not satir.startswith("#"):
             if not sifreli:
-                hata(f"{m3u8}: şifresiz parça var ({satir}); beklenmiyordu.")
-            if "/" in satir or satir.startswith(("http:", "https:")):
-                hata(f"{m3u8}: beklenmeyen parça yolu {satir}")
+                hata(f"{m3u8}: aynı listede hem şifreli hem şifresiz parça var ({satir}); desteklenmiyor.")
+            _parca_adi_gecerli(m3u8, satir)
             parcalar.append((m3u8.parent / satir, iv if iv is not None else sira.to_bytes(16, "big")))
             sira += 1
     return parcalar
 
 
-def yeniden_sifrele(kok: Path, eski: bytes, yeni: bytes) -> int:
-    """Tüm parçaları yerinde yeniden şifreler. Bir tanesi bile doğrulanamazsa hiçbir şey yazmadan durur."""
-    gorev: dict[Path, bytes] = {}
+def _parca_adi_gecerli(m3u8: Path, satir: str) -> bool:
+    if "/" in satir or satir.startswith(("http:", "https:")):
+        hata(f"{m3u8}: beklenmeyen parça yolu {satir}")
+    return True
+
+
+def _duz_ts_mi(veri: bytes) -> bool:
+    return bool(veri) and len(veri) % TS_PAKET == 0 and all(
+        veri[i] == TS_SENKRON for i in range(0, len(veri), TS_PAKET))
+
+
+def _listeye_anahtar_ekle(m3u8: Path):
+    """Şifresiz listeye ilk parçadan önce #EXT-X-KEY satırı ekler (IV=0, diğer bölümlerle aynı)."""
+    satirlar = m3u8.read_text(encoding="utf-8").splitlines()
+    i = next(n for n, s in enumerate(satirlar) if s.startswith("#EXTINF") or (s.strip() and not s.startswith("#")))
+    satirlar.insert(i, ANAHTAR_SATIRI)
+    m3u8.write_text("\n".join(satirlar) + "\n", encoding="utf-8")
+
+
+def yeniden_sifrele(kok: Path, eski: bytes, yeni: bytes) -> tuple[int, set[str]]:
+    """Tüm parçaları yerinde yeniden şifreler. Bir tanesi bile doğrulanamazsa hiçbir şey yazmadan durur.
+
+    Şifresiz bölümler (ör. eskiden şifresiz eklenmiş bir sezon) de yeni anahtarla şifrelenir ve
+    listelerine anahtar satırı eklenir. Dönüş: (parça sayısı, değişen .m3u8 yolları).
+    """
+    gorev: dict[Path, bytes | None] = {}
+    sifresiz_listeler: list[Path] = []
     for m3u8 in sorted(kok.rglob("*.m3u8")):
         if ".git" in m3u8.parts:
             continue
-        for yol, iv in oynatma_listesi(m3u8):
+        parcalar = oynatma_listesi(m3u8)
+        if parcalar and parcalar[0][1] is None:
+            sifresiz_listeler.append(m3u8)
+        for yol, iv in parcalar:
             if not yol.is_file():
                 hata(f"{yol.relative_to(kok)} oynatma listesinde var ama dosya yok.")
             if gorev.setdefault(yol, iv) != iv:
@@ -126,23 +163,36 @@ def yeniden_sifrele(kok: Path, eski: bytes, yeni: bytes) -> int:
     if not gorev:
         hata("Hiç şifreli parça bulunamadı.")
 
-    # 1) Önce hepsini eski anahtarla doğrula (yanlış ESKI_ANAHTAR ile depoyu bozmamak için)
+    # 1) Önce hepsini doğrula (yanlış ESKI_ANAHTAR ile depoyu bozmamak için)
     for yol, iv in gorev.items():
-        if _coz(yol.read_bytes(), eski, iv) is None:
+        veri = yol.read_bytes()
+        if iv is None:
+            if not _duz_ts_mi(veri):
+                hata(f"{yol.relative_to(kok)} şifresiz listede ama geçerli bir TS değil; hiçbir şey değişmedi.")
+        elif _coz(veri, eski, iv) is None:
             hata(f"{yol.relative_to(kok)} eski anahtarla çözülemedi. ESKI_ANAHTAR yanlış olabilir; hiçbir şey değişmedi.")
-    print(f"✅ {len(gorev)} parça eski anahtarla doğrulandı")
+    sifresiz = sum(1 for iv in gorev.values() if iv is None)
+    print(f"✅ {len(gorev) - sifresiz} parça eski anahtarla doğrulandı"
+          + (f", {sifresiz} şifresiz parça ({len(sifresiz_listeler)} liste) şifrelenecek" if sifresiz else ""))
 
     # 2) Yeniden şifrele ve yazılanı yeni anahtarla tekrar doğrula
     for i, (yol, iv) in enumerate(sorted(gorev.items())):
-        duz = _coz(yol.read_bytes(), eski, iv)
+        if iv is None:
+            duz, iv = yol.read_bytes(), SIFRESIZ_IV
+        else:
+            duz = _coz(yol.read_bytes(), eski, iv)
         yeni_veri = _sifrele(duz, yeni, iv)
         if _coz(yeni_veri, yeni, iv) != duz:
             hata(f"{yol.relative_to(kok)} yeniden şifreleme doğrulanamadı.")
         yol.write_bytes(yeni_veri)
         if (i + 1) % 1000 == 0:
             print(f"   {i + 1}/{len(gorev)}")
+    for m3u8 in sifresiz_listeler:
+        _listeye_anahtar_ekle(m3u8)
+        if any(iv != SIFRESIZ_IV for _, iv in oynatma_listesi(m3u8)):
+            hata(f"{m3u8.relative_to(kok)} anahtar satırı eklenemedi.")
     print(f"🔁 {len(gorev)} parça yeni anahtarla şifrelendi")
-    return len(gorev)
+    return len(gorev), {str(m.relative_to(kok)) for m in sifresiz_listeler}
 
 
 # ---------- git ----------
@@ -172,7 +222,7 @@ def hazirla(depo: str, is_klasoru: Path, uzak: str | None = None, sonuc: Path | 
 
     # Eski geçmişi diskten at (yer açar), parçaları yerinde yeniden şifrele
     shutil.rmtree(hedef / ".git")
-    sayi = yeniden_sifrele(hedef, eski, yeni)
+    sayi, degisen_listeler = yeniden_sifrele(hedef, eski, yeni)
 
     # Yeni geçmiş: önce .ts olmayan her şey, sonra parçalar ~900 MB'lık commit'ler halinde
     calistir("git", "init", "-q", "-b", dal, cwd=hedef)
@@ -207,14 +257,16 @@ def hazirla(depo: str, is_klasoru: Path, uzak: str | None = None, sonuc: Path | 
     yeni_agac = _agac(hedef)
     if set(yeni_agac) != set(eski_agac):
         hata(f"{depo}: dosya listesi değişti; ana dala dokunulmadı.")
-    farkli = [d for d in eski_agac if not d.endswith(".ts") and eski_agac[d] != yeni_agac[d]]
+    farkli = [d for d in eski_agac if not d.endswith(".ts") and d not in degisen_listeler
+              and eski_agac[d] != yeni_agac[d]]
     if farkli:
         hata(f"{depo}: .ts olmayan dosyalar değişti ({farkli[:3]}); ana dala dokunulmadı.")
     yeni_sha = calistir("git", "rev-parse", "HEAD", cwd=hedef)
     uzak_sha = calistir("git", "ls-remote", "origin", f"refs/heads/{GECICI_DAL}", cwd=hedef).split()[0]
     if uzak_sha != yeni_sha:
         hata(f"{depo}: geçici dal beklenen commit'te değil.")
-    sonuc_veri = {"depo": depo, "dal": dal, "eski_sha": eski_sha, "yeni_sha": yeni_sha, "parca": sayi}
+    sonuc_veri = {"depo": depo, "dal": dal, "eski_sha": eski_sha, "yeni_sha": yeni_sha, "parca": sayi,
+                  "sifrelenen_liste": len(degisen_listeler)}
     (sonuc or is_klasoru / f"{depo.replace('/', '__')}.json").write_text(json.dumps(sonuc_veri), encoding="utf-8")
     print(f"✅ {depo}: hazır ({sayi} parça, geçici dal {GECICI_DAL} = {yeni_sha[:8]}). Ana dal henüz değişmedi.")
     shutil.rmtree(hedef)
