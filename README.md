@@ -42,7 +42,7 @@ Yarıda kesilirse aynı komutu `--devam` ile tekrar çalıştırman yeterli.
 ## Depo yapısı
 
     mes-anime/
-    ├── index.html             # Sayfa iskeleti (HTML) + SECRET_KEY satırı
+    ├── index.html             # Sayfa iskeleti (HTML) + kilit satırı ve şifre ekranı
     ├── 404.html               # Bulunamayan sayfa (eski linkleri yeni adrese yönlendirir)
     ├── manifest.webmanifest   # "Ana ekrana ekle" / uygulama olarak yükleme bilgisi
     ├── assets/
@@ -94,9 +94,11 @@ Telefonda (Termux):
     pkg install -y git gh python ffmpeg
     gh auth login                        # "yeni" komutunun depo açabilmesi için
     git clone https://github.com/mesflit/mes-anime.git && cd mes-anime
-    python3 mes.py anahtar               # şifre anahtarını siteden alıp bu cihaza kaydeder
+    pkg install -y python-cryptography   # sitedeki kilidi açmak için (sadece "anahtar" komutu)
+    # ~/.mes-anime-sifre dosyasını diğer cihazından güvenli bir yolla kopyala (ilk cihazsa: python3 mes.py kilit-kur)
+    python3 mes.py anahtar               # video anahtarını siteden alıp bu cihaza kaydeder
 
-Harici Python paketi gerekmez (otomatik Türkçe çeviri standart kütüphaneyle çalışır).
+Bunun dışında harici Python paketi gerekmez (otomatik Türkçe çeviri standart kütüphaneyle çalışır).
 
 PC'de: git, Python, ffmpeg ve [gh](https://cli.github.com) kur, sonra son dört satır aynı
 (Windows'ta `python3` yerine `python`).
@@ -109,10 +111,10 @@ Videolar bu anahtarla şifrelenir. **Tüm cihazlarda aynı anahtar olmalı**, yo
 eklenen bölümler sitede oynamaz.
 
 - Asıl anahtar GitHub'da secret olarak durur (Settings -> Secrets -> Actions -> `VIDEO_SECRET_KEY`).
-  GitHub onu bir daha göstermez, ama site yayınlanırken sayfaya yazılır.
-- `python3 mes.py anahtar` bu yüzden anahtarı **yayındaki siteden** alır ve cihazda
-  `~/.mes-anime-anahtar` dosyasına kaydeder. Cihazda anahtar yoksa `ekle` de bunu kendisi yapar.
-  Yani telefonda da PC'de de elle bir şey ayarlamana gerek yok.
+  GitHub onu bir daha göstermez. Site yayınlanırken sayfaya **günün şifresiyle kilitli** yazılır
+  (bkz. "Günlük şifre").
+- `python3 mes.py anahtar` anahtarı yayındaki siteden alır (kilidi bu cihazdaki ana anahtarla açar)
+  ve `~/.mes-anime-anahtar` dosyasına kaydeder. Cihazda anahtar yoksa `ekle` de bunu kendisi yapar.
 - `mes.py` anahtarı sırayla şuradan arar: `VIDEO_SECRET_KEY` ortam değişkeni -> `~/.mes-anime-anahtar` -> site.
 - `python3 mes.py anahtar` cihazdaki anahtarın sitedekiyle aynı olup olmadığını da kontrol eder.
   "AYNI DEĞİL" derse `~/.bashrc`'deki eski `export VIDEO_SECRET_KEY=...` satırını sil.
@@ -125,7 +127,39 @@ eklenen bölümler sitede oynamaz.
 
     gh secret set VIDEO_SECRET_KEY -R mesflit/mes-anime -b "$(openssl rand -hex 32)"
 
-sonra master'a bir push yap (site yayınlansın) ve `python3 mes.py anahtar`.
+sonra `python3 mes.py kilit-kur` (günlük şifre) ve `python3 mes.py anahtar`.
+
+## Günlük şifre
+
+Site açılınca şifre sorar. Şifre **her gün 00:00'da (Türkiye) değişir**, sadece sende durur.
+
+    python3 mes.py sifre                 # bugünün şifresi (ör. ABCD-EFGH-JKMN-PQRS)
+    python3 mes.py sifre --yarin         # yarınınki
+
+- Şifre büyük/küçük harf, boşluk ve tireye bakmaz. Doğru girince o tarayıcı gün bitene kadar
+  hatırlar; gün dönünce tekrar sorar. "🔒 Kilitle" düğmesi oturumu hemen kapatır.
+- Şifre, `~/.mes-anime-sifre` dosyasındaki **ana anahtardan** hesaplanır (GitHub'da
+  `SITE_SIFRE_ANAHTARI` secret'ı). Bu dosyayı kimseyle paylaşma, yedeğini şifre yöneticisinde tut.
+  Başka cihazda da şifre görmek istersen dosyayı oraya güvenli bir yolla kopyala.
+- İlk kurulum (bir kez): `python3 mes.py kilit-kur`. Ana anahtarı üretir, GitHub secret'larını
+  yazar (`SITE_SIFRE_ANAHTARI` bu depoya, `VIDEO_SECRET_KEY` her video deposuna; 480p iş akışı
+  anahtarı artık siteden okuyamaz) ve siteyi yayınlar.
+- Ana anahtar ele geçtiyse: `python3 mes.py kilit-kur --yeni`. Eski şifrelerin hepsi geçersiz olur.
+
+Nasıl çalışır: site statik olduğu için şifreyi kontrol eden bir sunucu yok. Bu yüzden video anahtarı
+sayfaya açık yazılmaz; günün şifresiyle kilitlenip yazılır (PBKDF2-SHA256 600.000 tur + AES-256-GCM,
+`araclar/kilit.py`). Şifreyi bilmeyen anahtarı çözemez, dolayısıyla videoları da çözemez. Şifre
+~78 bitlik rastgele değer olduğu için deneme yanılmayla bulunamaz. Her gece `deploy.yml` siteyi yeni
+günün kilidiyle yeniden yayınlar (bugün + yarın yazılır, gece yayını gecikirse de yeni günün şifresi çalışır).
+
+Bilmen gerekenler:
+- Bir kez giriş yapan biri video anahtarını saklayabilir; tarayıcıda oynayan her videoda bu kaçınılmaz.
+  Şüphelenirsen `VIDEO_SECRET_KEY` yenilenip bölümler yeniden şifrelenmeli.
+- Bu sistemden önce anahtar sayfada açık duruyordu; o zamandan kopyalayan biri hâlâ videoları çözebilir.
+- Anime adları, kapaklar ve altyazılar herkese açık video depolarında durduğu için gizli değildir.
+- GitHub, 60 gün hiç commit olmayan depoda zamanlanmış işleri kapatabilir. İş akışı bunu önlemek için
+  kendini her gece yeniden etkinleştirir. Yine de `mes.py sifre` "Sitede bugünün kilidi yok" derse:
+  `gh workflow run deploy.yml -R mesflit/mes-anime`
 
 ## İki cihazdan çalışmak
 
@@ -275,13 +309,14 @@ menüden iptal edilebilir. Menü dışarı tıklayınca veya Esc ile kapanır.
 
 ## Yayın (deploy) ve şifreleme nasıl çalışır?
 
-- `master`'a her push'ta `deploy.yml` çalışır: `index.html` içindeki `__VIDEO_SECRET_KEY__`
-  yerine GitHub secret'ı yazılır ve site GitHub Pages'e yüklenir.
+- `master`'a her push'ta ve her gece 00:05'te `deploy.yml` çalışır: `index.html` içindeki
+  `__SITE_KILIDI__` yerine günün şifresiyle kilitlenmiş anahtar yazılır ve site GitHub Pages'e yüklenir.
+  Secret'lardan biri eksikse yayın durur (korumasız site yayınlanmaz); gizli bir değer yayın
+  dosyalarında görülürse de durur.
 - Videolar AES-128 ile şifrelidir. Anahtar = `SHA-256(VIDEO_SECRET_KEY)`'in ilk 16 baytı.
   `index.m3u8` anahtarı `enc.key` diye ister; site bu isteği ağa çıkarmadan tarayıcıda üretir.
   Yani video depoları tek başına indirilse bile parçalar oynatılamaz.
-- Not: anahtar yayınlanan sayfanın içinde durduğu için bu, sıradan indirmeye karşı bir
-  önlemdir, kararlı birine karşı tam koruma değildir.
+- Anahtar sayfada günün şifresiyle kilitlidir (bkz. "Günlük şifre").
 - Altyazılar şifresizdir. `raw.githubusercontent.com` VTT'yi `text/plain` sunduğu için
   site onları indirip `text/vtt` olarak oynatıcıya verir.
 - İzleme ilerlemesi ve ayarlar sadece tarayıcıda (`localStorage`, `ma:` önekli) tutulur.
@@ -291,6 +326,7 @@ menüden iptal edilebilir. Menü dışarı tıklayınca veya Esc ile kapanır.
 
 | Durum | Çözüm |
 |---|---|
+| Site doğru şifreyi kabul etmiyor | `python3 mes.py sifre` uyarı veriyor mu bak; gece yayını çalışmadıysa `gh workflow run deploy.yml -R mesflit/mes-anime` |
 | `Site okunamadı` | İnternet var mı? Site adresi farklıysa `MES_SITE=https://adres/` |
 | Yeni bölüm sitede oynamıyor ama eskiler oynuyor | Anahtar farklı: `python3 mes.py anahtar` ile kontrol et, bölümü tekrar ekle |
 | `rejected` (push reddedildi) | Diğer cihaz önce göndermiş: o depoda `git pull`, sonra tekrar |
@@ -305,8 +341,9 @@ menüden iptal edilebilir. Menü dışarı tıklayınca veya Esc ile kapanır.
 - Derleme adımı yok: dosyayı değiştir, master'a gönder, yayınlanır.
 - Yerelde denemek için mes-anime klasöründe `python3 -m http.server` ve tarayıcıda `http://localhost:8000`
   (dosyayı doğrudan açmak çalışmaz, modüller sunucu ister).
-- `index.html`'deki `const SECRET_KEY = "__VIDEO_SECRET_KEY__";` satırını değiştirme ve JS dosyasına
-  taşıma: yayınlarken anahtar buraya yazılır, `mes.py anahtar` ve `resize.py` de buradan okur.
+- `index.html`'deki `<script id="kilit" type="application/json">__SITE_KILIDI__</script>` satırını
+  değiştirme: yayınlarken kilit buraya yazılır; `sifre.js`, `mes.py anahtar` ve Android uygulaması buradan okur.
+  Yerelde (`localhost`) yer tutucu doldurulmadığı için site şifre sormadan `__VIDEO_SECRET_KEY__` anahtarıyla açılır.
 - Yayında CSS/JS'ye sürüm eklenir (`?v=...`), telefonlar eski dosyayı önbellekten getirmez.
 - Simgeyi değiştirmek: `assets/icons/icon.svg` (ve `maskable.svg`), PNG'leri yeniden üret.
 

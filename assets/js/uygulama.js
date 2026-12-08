@@ -4,7 +4,7 @@ import { renderHome, showHome } from "./anasayfa.js";
 import { durum } from "./durum.js";
 import { onKey, openEpisode } from "./izleme.js";
 import { store } from "./kayit.js";
-import { initKey } from "./sifre.js";
+import { initKey, kilitle } from "./sifre.js";
 import { loadAnimes } from "./veri.js";
 import { $ } from "./yardimci.js";
 
@@ -28,6 +28,7 @@ async function boot() {
   $("autoNext").checked = store.get("autoNext", true);
   $("autoNext").onchange = e => store.set("autoNext", e.target.checked);
   document.addEventListener("keydown", onKey);
+  $("kilitleBtn").onclick = kilitle;
   initAktarim(() => {
     $("autoNext").checked = store.get("autoNext", true);
     if (durum.current) route();

@@ -3,8 +3,8 @@ name: 480p kopya
 # resize.py'yi GitHub'da çalıştırır: 480p'si olmayan bölümlere kopya ekler ve her bölümü ayrı gönderir.
 # Orijinal dosyalara dokunmaz. Çalıştırma: Actions -> "480p kopya" -> Run workflow
 #
-# Secret gerekmez: şifre anahtarı yayındaki siteden alınır, push bu deponun kendi izniyle yapılır.
-# (İstersen VIDEO_SECRET_KEY secret'ı da eklenebilir; varsa o kullanılır.)
+# VIDEO_SECRET_KEY secret'ı gerekir (mes-anime'de "python3 mes.py kilit-kur" her video deposuna yazar).
+# Push bu deponun kendi izniyle yapılır.
 on:
   workflow_dispatch:
     inputs:

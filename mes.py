@@ -16,7 +16,9 @@
     python3 mes.py ekle opm bolum.mkv --sezon 3 --bolum 13 --baslik "Final"
 
   Diğer:
-    python3 mes.py anahtar               # şifre anahtarını siteden alıp bu cihaza kaydet
+    python3 mes.py sifre                 # sitenin bugünkü şifresi (her gün 00:00'da değişir)
+    python3 mes.py kilit-kur             # günlük şifreyi ilk kez kur (bir kez)
+    python3 mes.py anahtar               # video anahtarını siteden alıp bu cihaza kaydet
     python3 mes.py guncelle opm          # klasörlere bakıp mes.anime'yi yenile ve gönder
     python3 mes.py klonla opm            # depoyu videolar olmadan ../opm'a indir
     python3 mes.py altyazi temizle opm   # tüm .vtt'leri temizle
@@ -28,6 +30,7 @@ import argparse
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 from collections import deque
@@ -270,6 +273,78 @@ def k_anahtar(a):
         print(site)
 
 
+def k_sifre(a):
+    from araclar import kilit
+    ana = ayar.ana_anahtar()
+    gun = kilit.bugun(1 if a.yarin else 0)
+    print(f"🔑 {gun} şifresi:  {kilit.gunluk_sifre(ana, gun)}")
+    if a.yarin:
+        return
+    # Site bugünün kilidini taşıyor mu? (gece yayını çalışmadıysa şifre sitede işe yaramaz)
+    import urllib.request
+    try:
+        with urllib.request.urlopen(ayar.SITE, timeout=20) as r:
+            k = kilit.sayfadan_kilit(r.read().decode("utf-8", "ignore"))
+    except Exception as e:
+        print(f"ℹ️  Site kontrol edilemedi ({e}).")
+        return
+    gunler = [x["gun"] for x in (k or {}).get("kayitlar", [])]
+    if gun not in gunler:
+        print(f"⚠️  Sitede bugünün kilidi yok (sitede: {', '.join(gunler) or 'kilit yok'}).")
+        print(f"   Gece yayını çalışmamış olabilir. Yeniden yayınla: gh workflow run deploy.yml -R {ayar.KULLANICI}/mes-anime")
+
+
+def _video_depolari() -> list[str]:
+    depolar = []
+    for satir in ayar.DEPOLAR_TXT.read_text(encoding="utf-8").splitlines():
+        satir = satir.split("#", 1)[0]
+        for sahip, ad in re.findall(r"([\w.-]+)/([\w.-]+)", satir):
+            if f"{sahip}/{ad}" not in depolar:
+                depolar.append(f"{sahip}/{ad}")
+    return depolar
+
+
+def _secret_yaz(depo_adi: str, ad: str, deger: str):
+    """gh secret set: değer komut satırına değil stdin'e verilir (ps/geçmişte görünmez)."""
+    r = subprocess.run(["gh", "secret", "set", ad, "-R", depo_adi], input=deger, text=True,
+                       capture_output=True)
+    if r.returncode != 0:
+        hata(f"{depo_adi}: {ad} yazılamadı: {r.stderr.strip()}")
+    print(f"✅ {depo_adi}: {ad} secret'ı yazıldı")
+
+
+def k_kilit_kur(a):
+    import secrets as _secrets
+    from araclar import kilit
+    if not shutil.which("gh"):
+        hata("gh (GitHub CLI) gerekli. Termux: pkg install gh && gh auth login")
+    site_deposu = f"{ayar.KULLANICI}/mes-anime"
+    ana = "" if a.yeni else ayar.ana_anahtar(zorunlu=False)
+    if ana:
+        print(f"🔑 Bu cihazdaki ana anahtar kullanılıyor ({ayar.ANA_ANAHTAR_DOSYASI}). Yenisi için: --yeni")
+    else:
+        ana = _secrets.token_hex(32)
+        ayar.gizli_dosya_yaz(ayar.ANA_ANAHTAR_DOSYASI, ana)
+        print(f"🔑 Yeni ana anahtar üretildi ve kaydedildi: {ayar.ANA_ANAHTAR_DOSYASI}")
+        if a.yeni:
+            print("   Eski şifreler artık çalışmayacak. Diğer cihazlarındaki bu dosyayı da güncelle.")
+    _secret_yaz(site_deposu, "SITE_SIFRE_ANAHTARI", ana)
+
+    # Video depolarındaki 480p iş akışı (resize.yml) anahtarı eskiden siteden okuyordu; artık
+    # sitede açık anahtar olmadığı için her video deposuna secret olarak verilir.
+    video_anahtari = gizli_anahtar()
+    for d in _video_depolari():
+        _secret_yaz(d, "VIDEO_SECRET_KEY", video_anahtari)
+
+    if a.gonder:
+        r = subprocess.run(["gh", "workflow", "run", "deploy.yml", "-R", site_deposu]).returncode
+        print("🚀 Site yeniden yayınlanıyor (1-2 dk)." if r == 0 else
+              f"⚠️  Yayını elle başlat: gh workflow run deploy.yml -R {site_deposu}")
+    print(f"\n🔒 Bugünün şifresi: {kilit.gunluk_sifre(ana, kilit.bugun())}   (her gün: python3 mes.py sifre)")
+    print(f"⚠️  {ayar.ANA_ANAHTAR_DOSYASI} ve {ayar.ANAHTAR_DOSYASI} dosyalarının yedeğini bir şifre "
+          "yöneticisinde sakla. İkisi de kaybolursa yeni bölüm eklenemez.")
+
+
 def k_altyazi(a):
     yol = depo.hazirla(a.depo)
     klasorler = sorted(p.parent for p in yol.glob("s*/ep*/index.m3u8"))
@@ -339,7 +414,13 @@ def main():
     k = komut("klonla", k_klonla, "depoyu videolar olmadan ../<depo>'ya indir")
     k.add_argument("depo")
 
-    k = komut("anahtar", k_anahtar, "şifre anahtarını siteden alıp bu cihaza kaydet / kontrol et")
+    k = komut("sifre", k_sifre, "sitenin bugünkü şifresini göster")
+    k.add_argument("--yarin", action="store_true", help="yarının şifresini göster")
+
+    k = komut("kilit-kur", k_kilit_kur, "günlük şifreyi kur: ana anahtarı üret, GitHub secret'larını yaz, siteyi yayınla")
+    k.add_argument("--yeni", action="store_true", help="yeni ana anahtar üret (eski şifreler geçersiz olur)")
+
+    k = komut("anahtar", k_anahtar, "video anahtarını siteden alıp bu cihaza kaydet / kontrol et")
     k.add_argument("--goster", action="store_true", help="anahtarı ekrana yaz (not almak için)")
 
     k = komut("altyazi", k_altyazi, "altyazı temizle / çevir")

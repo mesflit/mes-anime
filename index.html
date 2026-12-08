@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="tr" class="kilitli">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -43,10 +43,24 @@
 <body>
   <a class="skip" href="#main">İçeriğe geç</a>
 
+  <!-- Günlük şifre ekranı (assets/js/sifre.js). Doğru şifre girilene kadar site gizli kalır. -->
+  <div id="kilitEkrani" class="kilit-ekrani" hidden>
+    <form id="kilitForm" class="kilit-kutu" autocomplete="off">
+      <img src="assets/icons/icon.svg" alt="" width="48" height="48" />
+      <h1>mes<span>-anime</span></h1>
+      <label for="kilitSifre">Günün şifresi</label>
+      <input id="kilitSifre" type="password" inputmode="text" autocapitalize="characters" autocorrect="off"
+             spellcheck="false" autocomplete="off" placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="40" required />
+      <button id="kilitGir" class="btn btn-accent" type="submit">Gir</button>
+    </form>
+    <p id="kilitBilgi" class="kilit-bilgi" role="status" aria-live="polite"></p>
+  </div>
+
   <header>
     <a class="logo" href="#/" aria-label="mes-anime ana sayfa"><img src="assets/icons/icon.svg" alt="" width="28" height="28" /><strong>mes<span>-anime</span></strong></a>
     <input id="search" class="search" type="search" placeholder="Anime ara..." autocomplete="off" aria-label="Anime ara" />
     <button id="syncBtn" class="btn btn-sm" type="button" title="İzleme geçmişini dışa/içe aktar">⇅ Yedek</button>
+    <button id="kilitleBtn" class="btn btn-sm" type="button" title="Bu cihazda oturumu kapat (şifre tekrar sorulur)">🔒 Kilitle</button>
   </header>
 
   <main id="main">
@@ -147,11 +161,9 @@
     <div class="kisayollar">Kısayollar: <kbd>Boşluk</kbd> oynat/durdur · <kbd>←</kbd><kbd>→</kbd> 10 sn · <kbd>F</kbd> tam ekran · <kbd>C</kbd> altyazı · <kbd>Shift</kbd>+<kbd>N</kbd>/<kbd>P</kbd> sonraki/önceki bölüm</div>
   </footer>
 
-  <!-- Video şifre anahtarı: deploy.yml yayınlarken GitHub secret'ı ile doldurur.
-       Bu satırın biçimini değiştirme: mes.py anahtar ve resize.py anahtarı buradan okur. -->
-  <script>
-    const SECRET_KEY = "__VIDEO_SECRET_KEY__";
-  </script>
+  <!-- Günün şifresiyle kilitlenmiş video anahtarı: deploy.yml (araclar/kilit.py) yayınlarken doldurur.
+       Bu satırın biçimini değiştirme: sifre.js, mes.py anahtar ve Android uygulaması buradan okur. -->
+  <script id="kilit" type="application/json">__SITE_KILIDI__</script>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/plyr@3.7.8/dist/plyr.polyfilled.min.js"></script>
   <script type="module" src="assets/js/uygulama.js?v=__SURUM__"></script>

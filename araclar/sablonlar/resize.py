@@ -14,7 +14,7 @@ Her bölüm için:  sN/epM/index.m3u8 + seg_*.ts  (orijinal, aynen kalır)
 ve mes.anime'de bölümün satırına "variants" eklenir; site bunu görünce kalite menüsü gösterir.
 
 Gerekenler: python3, ffmpeg. Başka hiçbir şey gerekmez (mes-anime'ye ihtiyaç yok).
-Şifre anahtarı sırayla: VIDEO_SECRET_KEY ortam değişkeni -> ~/.mes-anime-anahtar -> yayındaki site.
+Şifre anahtarı sırayla: VIDEO_SECRET_KEY ortam değişkeni (Actions'ta depo secret'ı) -> ~/.mes-anime-anahtar.
 Orijinal parçalar diskte yoksa (videolarsız klon) GitHub'dan indirilir.
 """
 import argparse
@@ -64,18 +64,10 @@ def anahtar(sahip):
     if not k and ANAHTAR_DOSYASI.exists():
         k = ANAHTAR_DOSYASI.read_text(encoding="utf-8").strip()
     if not k:
-        site = os.environ.get("MES_SITE", f"https://{sahip}.github.io/mes-anime/")
-        print(f"🔑 Anahtar bu cihazda yok, siteden alınıyor ({site})")
-        try:
-            with urllib.request.urlopen(site, timeout=30) as r:
-                m = re.search(r'const SECRET_KEY = "([^"]*)"', r.read().decode("utf-8", "ignore"))
-        except Exception as e:
-            hata(f"Site okunamadı: {e}. Anahtarı VIDEO_SECRET_KEY ile ver.")
-        if not m or not m[1] or m[1] == "__VIDEO_SECRET_KEY__":
-            hata("Sitede anahtar bulunamadı. Anahtarı VIDEO_SECRET_KEY ile ver.")
-        k = m[1]
-        ANAHTAR_DOSYASI.write_text(k + "\n", encoding="utf-8")
-        print(f"🔑 Kaydedildi: {ANAHTAR_DOSYASI}")
+        # Site artık anahtarı açık yazmıyor (günlük şifreyle kilitli). Actions'ta depo secret'ı,
+        # cihazda ~/.mes-anime-anahtar kullanılır. Secret'ı yazmak için: python3 mes.py kilit-kur
+        hata("Anahtar yok. VIDEO_SECRET_KEY secret'ını ekle (mes-anime'de: python3 mes.py kilit-kur) "
+             "ya da ~/.mes-anime-anahtar dosyasını oluştur (python3 mes.py anahtar).")
     return hashlib.sha256(k.encode("utf-8")).digest()[:16]   # site ile aynı türetme
 
 
