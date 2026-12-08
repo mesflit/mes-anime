@@ -12,6 +12,7 @@ VIDEO_UZANTILARI = {".mkv", ".mp4", ".avi", ".webm", ".mov", ".m4v"}
 SITE = os.environ.get("MES_SITE", f"https://{KULLANICI}.github.io/mes-anime/")   # yayındaki site
 ANAHTAR_DOSYASI = Path.home() / ".mes-anime-anahtar"     # video anahtarının bu cihazdaki kopyası
 ANA_ANAHTAR_DOSYASI = Path.home() / ".mes-anime-sifre"   # günlük şifrelerin ana anahtarı
+YENI_ANAHTAR_DOSYASI = Path.home() / ".mes-anime-anahtar-yeni"   # anahtar yenileme sürerken var
 
 
 def depo_yolu(depo: str) -> Path:
@@ -109,4 +110,35 @@ def gizli_anahtar() -> str:
         anahtar = anahtari_siteden_al()
         anahtari_kaydet(anahtar)
         print(f"🔑 Kaydedildi: {ANAHTAR_DOSYASI}")
+    return anahtar
+
+
+_dogrulandi = False
+
+
+def kodlama_anahtari() -> str:
+    """Yeni bölüm şifrelerken kullanılacak anahtar: sitedekiyle aynı olduğu doğrulanır.
+
+    Anahtar yenilendikten sonra eski anahtarı kalan bir cihaz, bölümleri sessizce eski anahtarla
+    şifreleyip sitede oynamayan bölümler eklemesin diye. Sitedeki kilit anahtarın parmak izini taşır.
+    """
+    global _dogrulandi
+    if YENI_ANAHTAR_DOSYASI.exists():
+        hata("Anahtar yenileme sürüyor. Bitene kadar bölüm ekleme; bitince: python3 mes.py anahtar-yenile --bitti")
+    anahtar = gizli_anahtar()
+    if _dogrulandi:
+        return anahtar
+    from . import kilit
+    import urllib.request
+    try:
+        with urllib.request.urlopen(SITE, timeout=20) as r:
+            k = kilit.sayfadan_kilit(r.read().decode("utf-8", "ignore"))
+    except Exception as e:
+        hata(f"Site okunamadı ({e}); anahtarın güncel olduğu doğrulanamadı. İnternet bağlantını kontrol et.")
+    pi = (k or {}).get("pi")
+    if pi and pi != kilit.parmak_izi(anahtar):
+        kaynak = "VIDEO_SECRET_KEY ortam değişkeni" if os.environ.get("VIDEO_SECRET_KEY") else str(ANAHTAR_DOSYASI)
+        hata(f"Bu cihazdaki anahtar ({kaynak}) sitedekiyle AYNI DEĞİL (eski anahtar olabilir).\n"
+             "   Bu anahtarla eklenen bölümler sitede oynamaz. Güncelle: python3 mes.py anahtar")
+    _dogrulandi = True
     return anahtar

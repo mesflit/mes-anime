@@ -90,6 +90,14 @@ def _b64(b: bytes) -> str:
     return base64.b64encode(b).decode("ascii")
 
 
+def parmak_izi(video_anahtari: str) -> str:
+    """Anahtarın herkese açık parmak izi: cihazdaki anahtar sitedekiyle aynı mı diye bakmak için.
+
+    Video anahtarı SHA-256(gizli)[:16]'dır; parmak izi ayrı etiketle hesaplanır, anahtar hakkında bilgi vermez.
+    """
+    return hashlib.sha256(("mes-anime/parmak-izi/v1/" + video_anahtari.strip()).encode("utf-8")).hexdigest()[:16]
+
+
 def kilitle(video_anahtari: str, ana: str, gunler: list[str]) -> dict:
     """Video anahtarını verilen günlerin şifreleriyle kilitler (sayfaya yazılacak veri)."""
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -102,7 +110,7 @@ def kilitle(video_anahtari: str, ana: str, gunler: list[str]) -> dict:
         veri = AESGCM(_kilit_anahtari(gunluk_sifre(ana, gun), tuz)).encrypt(
             iv, video_anahtari.strip().encode("utf-8"), _ek_veri(gun))
         kayitlar.append({"gun": gun, "tuz": _b64(tuz), "iv": _b64(iv), "veri": _b64(veri)})
-    return {"v": SURUM, "tur": TUR, "kayitlar": kayitlar}
+    return {"v": SURUM, "tur": TUR, "pi": parmak_izi(video_anahtari), "kayitlar": kayitlar}
 
 
 def coz(kilit: dict, sifre: str) -> str | None:
